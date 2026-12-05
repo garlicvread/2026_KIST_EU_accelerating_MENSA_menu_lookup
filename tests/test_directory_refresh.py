@@ -14,6 +14,7 @@ from mensa.config import load_worker_config
 from mensa.jobs import JobRunner
 from mensa.queue import load_state, save_state, reconcile
 from mensa.releases import DirectoryPublisher
+from mensa.schedule import due_period
 from mensa.translation_contract import source_for
 from scripts.menu_source import parse_menu
 from test_menu_source import meal, page
@@ -25,6 +26,41 @@ NOW = datetime(2026, 9, 21, 10, tzinfo=timezone.utc)
 
 
 class DirectoryRefreshTests(unittest.TestCase):
+    def test_same_content_reuses_release_but_records_new_source_and_usage(self):
+        with self.fixture() as f:
+            f.menu = f.menu_for(day='22.09.2026')
+            first = f.run()
+            self.assertEqual(first['status'], 'completed')
+            published = f.publisher.load_current()
+            pointer = (f.public/'data/current.json').read_bytes()
+            releases = set((f.public/'data/releases').iterdir())
+            f.now += timedelta(days=1)
+            f.menu['source'].update(fetched_at=f.now.isoformat(), sha256='b' * 64)
+            result = f.run()
+            self.assertEqual(result['status'], 'completed')
+            self.assertEqual(f.publisher.load_current(), published)
+            self.assertEqual((f.public/'data/current.json').read_bytes(), pointer)
+            self.assertEqual(set((f.public/'data/releases').iterdir()), releases)
+            checked = json.loads((f.state/'source-check.json').read_text())
+            self.assertEqual(checked['source'], f.menu['source'])
+            usage = json.loads((f.state/'translation-state.json').read_text())['usage']
+            self.assertTrue(all(record['last_used'] == '2026-09-22' for record in usage['entries'].values()))
+
+    def test_source_check_survives_publication_failure_but_not_invalid_source(self):
+        with self.fixture() as f:
+            with patch.object(DirectoryPublisher, 'publish', side_effect=OSError('publication failed')):
+                result = f.run()
+            self.assertEqual(result['status'], 'failed')
+            path = f.state/'source-check.json'
+            self.assertTrue(path.is_file(), 'A validated source check must survive publication failure')
+            before = path.read_bytes()
+            f.menu['source']['fetched_at'] = 'invalid'
+            queue = load_state(f.queue)
+            queue['pending']['next_attempt_at'] = None
+            save_state(f.queue, queue)
+            self.assertEqual(f.run()['status'], 'failed')
+            self.assertEqual(path.read_bytes(), before)
+
     @contextmanager
     def fixture(self):
         with TemporaryDirectory() as folder:
@@ -124,7 +160,7 @@ mode="directory"
             job = f.job()
             with patch.object(DirectoryPublisher, 'publish', publish):
                 result = JobRunner(f.state, resources=lambda: (True, 'fixture ready'), work=job).run(f.now)
-            self.assertEqual((result['status'], result['period']), ('completed', '2026-09-21T11:00'))
+            self.assertEqual((result['status'], result['period']), ('completed', due_period(f.now)))
             menu, cache = f.publisher.load_current()
             self.assertEqual(menu, f.menu)
             for record in menu['days'][0]['meals']:
@@ -156,6 +192,9 @@ mode="directory"
             reviewed['entries'][A]['ko']['name'] = '최신 검토 A'
             reviewed_id = f.publisher.publish(reviewed_menu, reviewed, today='2026-09-21')
             f.now = datetime.fromisoformat(json.loads((f.state/'translation-work.json').read_text())['next_attempt_at']) + timedelta(seconds=1)
+            queue = load_state(f.queue)
+            queue['completed_period'] = due_period(f.now)
+            save_state(f.queue, queue)
             f.fail_name = None
             self.assertEqual(f.run()['status'], 'idle')
             _, final = f.publisher.load_current()
@@ -236,8 +275,8 @@ mode="directory"
                     self.assertEqual((f.source_calls, f.opened), (0, 0))
                     self.assertFalse(f.public.exists())
                 else:
-                    self.assertEqual((result['status'], result['period']), ('completed', '2026-09-28T11:00'))
-                    self.assertEqual(load_state(f.queue)['completed_period'], '2026-09-28T11:00')
+                    self.assertEqual((result['status'], result['period']), ('completed', due_period(f.now)))
+                    self.assertEqual(load_state(f.queue)['completed_period'], due_period(f.now))
                     self.assertEqual(f.publisher.load_current()[0], f.menu)
 
 

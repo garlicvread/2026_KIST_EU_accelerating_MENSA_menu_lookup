@@ -1,11 +1,16 @@
 name: Deploy Pages and menu data
+run-name: ${{ inputs.release_id && format('Deploy menu {0}', inputs.release_id) || 'Deploy Pages and menu data' }}
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
-  schedule:
-    - cron: '17,47 * * * *'
+    inputs:
+      release_id:
+        description: 'Drive release ID requested by the collector; leave empty for a code deployment'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -36,12 +41,12 @@ jobs:
       - name: Install locked frontend compiler
         run: npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
       - name: Regression tests
-        if: github.event_name != 'schedule'
+        if: github.event_name != 'workflow_dispatch' || inputs.release_id == ''
         run: |
           python -m unittest discover -s tests -v
           npm test
-      - name: Compile scheduled build
-        if: github.event_name == 'schedule'
+      - name: Compile changed data build
+        if: github.event_name == 'workflow_dispatch' && inputs.release_id != ''
         run: npm run compile
       - name: Validate deterministic menu fixtures
         run: python -m scripts.update_menu --validate-only --data-dir tests/fixtures/menu-data
@@ -51,33 +56,48 @@ jobs:
         run: python -m scripts.build_site --drive-file-id "$MENSA_DRIVE_FILE_ID"
       - uses: actions/configure-pages@v5
         id: pages
-      - name: Skip unchanged scheduled publication
+      - name: Confirm requested release and skip unchanged data publication
         id: publication
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_ID: ${{ inputs.release_id }}
           PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
           python - <<'PYTHON'
           import json
           import os
           from pathlib import Path
+          import re
           import urllib.error
           import urllib.request
 
           changed = True
-          if os.environ['EVENT_NAME'] == 'schedule':
+          superseded = False
+          requested = os.environ['RELEASE_ID']
+          if requested:
               current = json.loads(Path('.tmp/pages/data/current.json').read_text())
-              request = urllib.request.Request(os.environ['PAGES_BASE_URL'].rstrip('/') + '/data/current.json',
-                                               headers={'Cache-Control': 'no-cache'})
-              try:
-                  with urllib.request.urlopen(request, timeout=15) as response:
-                      previous = json.loads(response.read(4096))
-                  changed = previous != current
-              except (OSError, ValueError):
-                  pass
+              if re.fullmatch(r'[0-9a-f]{64}', requested) is None:
+                  raise SystemExit('Invalid requested release ID')
+              superseded = current['release_id'] != requested
+              if superseded:
+                  changed = False
+              else:
+                  request = urllib.request.Request(os.environ['PAGES_BASE_URL'].rstrip('/') + '/data/current.json',
+                                                   headers={'Cache-Control': 'no-cache'})
+                  try:
+                      with urllib.request.urlopen(request, timeout=15) as response:
+                          previous = json.loads(response.read(4096))
+                      changed = previous != current
+                  except (OSError, ValueError):
+                      pass
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'changed={str(changed).lower()}\n')
+              output.write(f'superseded={str(superseded).lower()}\n')
           PYTHON
+      # The collector reads this named step through gh run view --json jobs.
+      # A skipped marker means the requested release was deployed or already public.
+      - name: Superseded data request
+        if: steps.publication.outputs.superseded == 'true'
+        run: echo 'A newer Drive release superseded this request. The collector will request the current release.'
       - uses: actions/upload-pages-artifact@v4
         if: steps.publication.outputs.changed == 'true'
         with:

@@ -63,6 +63,12 @@ class JobRunner:
         self._translation_work = declared('translation_work', None)
         if self._translation_work is not None and not callable(self._translation_work):
             raise TypeError('translation_work must be callable')
+        self._deployment_work = declared('deployment_work', None)
+        if self._deployment_work is not None and not callable(self._deployment_work):
+            raise TypeError('deployment_work must be callable')
+        self._has_prepared_publication = declared('has_prepared_publication', None)
+        if self._has_prepared_publication is not None and not callable(self._has_prepared_publication):
+            raise TypeError('has_prepared_publication must be callable')
 
     def _prepare_state(self):
         directory = self._state_dir
@@ -79,7 +85,8 @@ class JobRunner:
             raise ValueError('State path must be a directory, not a symlink')
         if stat.S_IMODE(mode) & 0o077:
             raise ValueError('State directory must have private permissions')
-        for name in ('queue.json', 'worker.lock', 'last-result.json', 'translation-work.json'):
+        for name in ('queue.json', 'worker.lock', 'last-result.json', 'translation-work.json',
+                     'source-check.json', 'pages-deployment.json'):
             try:
                 mode = (directory / name).lstat().st_mode
             except FileNotFoundError:
@@ -115,9 +122,24 @@ class JobRunner:
                     adopt(copy.deepcopy(pending), now)
                     pending.pop('generation_failure')
                     pending.update(next_attempt_at=None, last_error=None)
-                state = reconcile(state, now)
+                # 준비한 Drive 묶음의 업로드 재시도는 새 수집 슬롯으로 바꾸지 않습니다.
+                # 완료 후 다음 실행에서 최신 원본 확인 슬롯을 별도로 처리합니다.
+                prepared = (pending is not None and pending['phase'] == 'collect'
+                            and self._has_prepared_publication is not None
+                            and self._has_prepared_publication(pending['period']))
+                if not prepared:
+                    state = reconcile(state, now)
                 save_state(path, state)
                 result = self._collect(path, state, now, lambda: now + timedelta(seconds=clock() - started))
+                def deploy():
+                    if self._deployment_work is not None:
+                        try:
+                            result['deployment'] = self._deployment_work(
+                                now + timedelta(seconds=clock() - started))
+                        except Exception:
+                            result['deployment'] = {'status': 'failed', 'reason': 'Pages deployment could not run'}
+                # 새 메뉴·가격은 모델 작업이 끝나기를 기다리지 않고 배포 요청합니다.
+                deploy()
                 # 상태·유지보수 검사를 통과한 경로에서만 수집 뒤의 번역 작업을 실행합니다.
                 if self._translation_work is not None:
                     try:
@@ -129,6 +151,8 @@ class JobRunner:
                                                   'failure_code': error.code, 'reason': str(error)}
                     except Exception:
                         result['translations'] = {'status': 'failed', 'reason': 'Translation work could not run'}
+                    # 일부 번역을 먼저 게시한 뒤 남은 번역이 실패할 수도 있습니다.
+                    deploy()
                 return finish(result)
         except BusyError:
             return {'status': 'busy', 'reason': 'Another refresh worker holds the queue lock'}

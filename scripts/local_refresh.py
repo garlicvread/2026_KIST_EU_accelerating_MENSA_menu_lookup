@@ -25,6 +25,8 @@ from mensa.git_repository import SnapshotRepository
 from mensa.github_publication import GitHubPublication
 from mensa.directory_refresh import DirectoryRefreshJob
 from mensa.drive_refresh import DriveRefreshJob
+from mensa.source_check import load_source_check
+from mensa.pages_deployment import load_deployment_state
 from mensa.config import load_worker_config
 from mensa.generation import request_translation
 from mensa.model_runtime import model_session
@@ -597,6 +599,8 @@ def main(argv=None):
         except FileNotFoundError:
             last_result = None
         print(json.dumps({'queue': load_state(directory / 'queue.json'), 'last_result': last_result,
+                          'source_check': load_source_check(directory / 'source-check.json'),
+                          'deployment': load_deployment_state(directory / 'pages-deployment.json'),
                           'translation_work': load_translation_state(directory / 'translation-work.json')},
                          ensure_ascii=False, indent=2))
         return

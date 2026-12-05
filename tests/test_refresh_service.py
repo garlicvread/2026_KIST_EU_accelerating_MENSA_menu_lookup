@@ -65,6 +65,78 @@ class RefreshServiceTests(unittest.TestCase):
                 menu, today='2026-09-22')).refresh(previous, self.cache, {})
         self.assertEqual(self.events, ['source'])
 
+    def test_collection_metadata_only_keeps_published_menu_and_runs_translation(self):
+        previous = copy.deepcopy(self.menu)
+        for changes in ({'fetched_at': '2026-09-21T11:00:00Z'}, {'sha256': 'b' * 64},
+                        {'fetched_at': '2026-09-21T12:00:00Z', 'sha256': 'c' * 64}):
+            with self.subTest(changes=changes):
+                self.events.clear()
+                self.menu = copy.deepcopy(previous)
+                self.menu['source'].update(changes)
+                before = copy.deepcopy((previous, self.menu))
+                candidate = {'schema_version': 1, 'entries': {'new': 'translation'}}
+                observed = []
+                result = self.service(
+                    translate=lambda menu, *args, **kwargs: observed.append(menu) or candidate,
+                    publisher=lambda menu, cache, **kwargs: observed.append((menu, cache)),
+                ).refresh(previous, self.cache, {})
+                self.assertEqual(result, (previous, candidate))
+                self.assertEqual(observed, [previous, (previous, candidate)])
+                self.assertIsNot(result[0], previous)
+                self.assertEqual((previous, self.menu), before)
+
+    def test_semantic_changes_keep_the_new_source_including_raw_price_provenance(self):
+        previous = copy.deepcopy(self.menu)
+        variants = [
+            page(meal(name='New dish')),
+            page().replace('Aufgang C', 'Aufgang B'),
+            page().replace('Reis</div>', 'Kartoffeln</div>'),
+            page().replace('Weizen', 'Dinkel'),
+            page().replace('S: 3,50', 'S: 4,50'),
+            page().replace('S: 3,50', 'S: 3.50 €'),
+        ]
+        for html in variants:
+            with self.subTest(html=html):
+                self.menu = parse_menu(html, '2026-09-21T11:00:00Z')
+                result, _ = self.service().refresh(previous, self.cache, {})
+                self.assertEqual(result, self.menu)
+
+    def test_source_observation_follows_validation_and_precedes_retention_and_publication(self):
+        previous = copy.deepcopy(self.menu)
+        self.menu['source']['fetched_at'] = '2026-09-21T11:00:00Z'
+        fresh = copy.deepcopy(self.menu)
+        observed = []
+        result, _ = self.service(
+            on_source_checked=lambda menu: observed.append(copy.deepcopy(menu)),
+            menu_transform=lambda menu: self.record('retention', menu),
+        ).refresh(previous, self.cache, {})
+        self.assertEqual(observed, [fresh])
+        self.assertEqual(result, previous)
+        self.assertEqual(self.events, ['source', 'coverage_guard', 'retention', 'translate', 'validator', 'publisher'])
+        for boundary in ('source', 'coverage_guard'):
+            with self.subTest(boundary=boundary):
+                observed.clear()
+                def fail(*args):
+                    raise ValueError('source not accepted')
+                with self.assertRaisesRegex(ValueError, 'source not accepted'):
+                    self.service(**{boundary: fail}, on_source_checked=observed.append).refresh(previous, self.cache, {})
+                self.assertEqual(observed, [])
+
+    def test_retention_changes_are_compared_after_transform(self):
+        previous = copy.deepcopy(self.menu)
+        tomorrow = parse_menu(page(date='22.09.2026'), '2026-09-21T10:00:00Z')
+        previous['days'] += tomorrow['days']
+        previous['coverage']['end'] = '2026-09-22'
+        self.menu = copy.deepcopy(previous)
+        self.menu['source']['fetched_at'] = '2026-09-21T11:00:00Z'
+        def prune(menu):
+            value = copy.deepcopy(menu)
+            value['days'] = value['days'][1:]
+            value['coverage']['start'] = '2026-09-22'
+            return value
+        result, _ = self.service(menu_transform=prune).refresh(previous, self.cache, {})
+        self.assertEqual(result, prune(self.menu))
+
 
 if __name__ == '__main__':
     unittest.main()

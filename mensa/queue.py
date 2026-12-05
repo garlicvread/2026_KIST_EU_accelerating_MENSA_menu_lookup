@@ -146,7 +146,8 @@ def reconcile(state, now):
     """reconcile이 가장 최근의 갱신 대상 주기를 큐에 등록하고 아직 수집하지 않은 작업만 합칩니다.
 
     실패로 지정된 대기 시간이 아직 지나지 않았거나 자동 재시도가 중지되어 있으면
-    수집 대상 시각만 갱신하고 대기·차단 상태는 유지합니다. 게시 중인 작업은 건드리지 않습니다.
+    수집 대상 시각만 갱신하고 대기·차단 상태는 유지합니다. 일반 수집 실패의 누적 시도도
+    유지하여 새 15분 슬롯이 지수 대기를 초기화하지 않게 합니다. 게시 중인 작업은 건드리지 않습니다.
     """
     validate_state(state)
     period = due_period(now)
@@ -160,7 +161,8 @@ def reconcile(state, now):
         failure = pending.get("generation_failure")
         retry_at = pending["next_attempt_at"]
         waiting = retry_at is not None and datetime.fromisoformat(retry_at.replace("Z", "+00:00")) > now
-        if waiting or (failure is not None and not failure["retryable"]):
+        source_retry = failure is None and pending['attempts'] > 0
+        if waiting or source_retry or (failure is not None and not failure["retryable"]):
             pending["period"] = period
         else:
             result["pending"] = _new_pending(period)

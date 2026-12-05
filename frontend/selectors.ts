@@ -56,11 +56,10 @@ export function selectedWeek(menu: MenuSnapshot, date: string | null): MenuWeek 
 }
 
 export function menuFreshness(menu: MenuSnapshot, options: {
-  selectedDate: string | null; view: ViewMode; today: string; now: Date;
-}): { expired: boolean; past: boolean; stale: boolean } {
+  selectedDate: string | null; view: ViewMode; today: string;
+}): { expired: boolean; past: boolean } {
   return {
     expired: menu.days.every(day => day.date < options.today),
     past: options.view === 'day' && options.selectedDate !== null && options.selectedDate < options.today,
-    stale: options.now.getTime() - Date.parse(menu.source.fetched_at) > 2 * 24 * 60 * 60 * 1000,
   };
 }

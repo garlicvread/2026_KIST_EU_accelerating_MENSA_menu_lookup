@@ -18,7 +18,8 @@
 | 자동 실행 | 호스트의 LaunchAgent 또는 systemd timer가 실행 기회를 제공합니다. |
 | 데이터 목적지 | 설정한 rclone remote·폴더 ID·안정된 `current.json` 파일 ID |
 | 화면 | 기존 GitHub Pages 주소, 저장소 변수 `MENSA_DRIVE_FILE_ID` |
-| 수집 시각 | `Europe/Berlin` 기준 매일 09:00·10:00·11:00 |
+| 원본 확인 시각 | `Europe/Berlin` 기준 매시 00·15·30·45분 |
+| Pages 배포 요청 | 선택 `[deployment]`의 저장소·워크플로와 실행 계정의 `gh` 인증 |
 
 검토한 코드 체크아웃에서 실제 설정 경로로 바꾸어 실행합니다. 베를린 날짜 계산은 Python 시간대 정보를 사용하므로 호스트의 시스템 시간대를 바꿀 필요가 없습니다.
 
@@ -26,13 +27,15 @@
 python3 -m scripts.local_refresh --config /path/to/worker.toml --status
 ```
 
-`--status`는 `queue`, `last_result`, `translation_work`를 읽고 수집·모델·Drive 통신을 실행하지 않습니다. 일반 실행은 같은 명령에서 `--status`를 빼며 일정·재시도 대기·잠금을 따릅니다. 수동 호출도 아직 오지 않은 수집 시각이나 재시도 시각을 앞당기지 않습니다. Drive 수집은 모델 자원을 기다리지 않고 번역 생성에 자원 조건을 적용합니다.
+`--status`는 `queue`, `source_check`, `last_result`, `translation_work`, `deployment`를 읽고 수집·모델·Drive·GitHub 통신을 실행하지 않습니다. 일반 실행은 같은 명령에서 `--status`를 빼며 일정·재시도 대기·잠금을 따릅니다. 수동 호출도 아직 오지 않은 수집 시각이나 재시도 시각을 앞당기지 않습니다. Drive 수집은 모델 자원을 기다리지 않고 번역 생성에 자원 조건을 적용합니다.
 
-`idle`은 새 수집 작업 없음, `waiting`은 재시도 시각 전, `busy`는 다른 실행이 잠금 보유, `completed`는 해당 수집 작업의 Drive 게시 확인 완료입니다. `deferred`는 작업 조건 미충족이므로 `reason`을 확인합니다. 최상위 수집 결과가 `failed`·`blocked`이면 CLI는 종료 코드 1을 반환합니다. `last_result.translations.status`는 별도 번역 결과입니다. 수집의 `completed`와 번역의 `waiting`·`failed`·`blocked`가 함께 나타날 수 있으며 종료 코드 0만으로 번역 완료나 Pages 반영을 판단하지 않습니다.
+`idle`은 새 수집 작업 없음, `waiting`은 재시도 시각 전, `busy`는 다른 실행이 잠금 보유, `completed`는 해당 수집 작업의 Drive 게시 확인 완료입니다. 같은 공개본을 유지한 수집도 완료될 수 있습니다. `deferred`는 작업 조건 미충족이므로 `reason`을 확인합니다. 최상위 수집 결과가 `failed`·`blocked`이면 CLI는 종료 코드 1을 반환합니다. `last_result.translations.status`와 `last_result.deployment.status`는 별도 번역·배포 결과입니다. 수집 완료와 번역·배포 대기 또는 실패가 함께 나타날 수 있으며 종료 코드 0만으로 번역 완료나 Pages 반영을 판단하지 않습니다.
 
 ## 수집 일정·날짜 보존과 운영 한계
 
-15분 안팎의 자동 호출은 실행 기회이며 실제 수집 대상은 베를린 09:00·10:00·11:00 일정으로 정합니다. 큐는 아직 수집하지 않은 지난 작업만 최신 예정 시각으로 합치고 이미 준비한 게시·서버 요청 대기는 보존합니다. 호스트가 꺼져 있거나 잠들었거나 네트워크를 사용할 수 없으면 새 원본 수집과 Drive 게시가 이루어지지 않습니다. 다시 실행할 수 있게 된 후 다음 기회에 큐가 처리 대상을 판단합니다.
+자동 실행기는 15분마다 실행 기회를 제공하며 수집 대상은 베를린 매시 00·15·30·45분 일정으로 정합니다. 큐는 아직 수집하지 않은 지난 작업을 최신 예정 시각으로 합치고 이미 준비한 게시·재시도 대기는 보존합니다. 호스트가 꺼져 있거나 잠들었거나 네트워크를 사용할 수 없으면 새 원본을 확인하지 못합니다. 다시 실행할 수 있게 된 후 다음 기회에 최신 작업을 처리합니다. 작업 ID는 Berlin의 날짜·시각을 사용하므로 가을 서머타임 종료 때 반복되는 한 시간의 동일 슬롯을 두 번 실행하지 않습니다. 이 주기는 정확한 실시간 실행 보장이 아닙니다.
+
+원본을 확인할 때마다 업로드하거나 배포하지 않습니다. 검증·날짜 보존 후 `source.fetched_at`과 `source.sha256`만 제외한 메뉴가 같으면 기존 공개 메뉴를 재사용합니다. 번역 결합과 보관 처리는 계속하며 메뉴·가격·주의 표시·가격 원문·번역이나 보관 날짜가 달라지면 새 게시본을 만듭니다. 실제 확인 기록은 비공개 `source-check.json`에 남기므로 공개본의 시각이 유지되어도 수집 성공을 확인할 수 있습니다. 15분 주기는 수집 일정이며 하루 업로드·배포 횟수의 상한이 아닙니다.
 
 일반 실패의 대기는 15 → 30 → 60 → 120 → 240 → 360분이며 이후 360분 상한입니다. 모델의 network/timeout/HTTP 408·429·5xx 오류는 재시도하고 유효한 Retry-After가 더 길면 그 값을 따릅니다. 자동 재시도 불가 모델 실패는 날짜가 바뀌어도 운영자 해제 전까지 유지합니다. 재시도 시각은 가장 빠른 실행 가능 시각이며 실제 실행에는 호스트와 다음 호출 기회가 필요합니다.
 
@@ -44,17 +47,17 @@ python3 -m scripts.local_refresh --config /path/to/worker.toml --status
 
 ## 실패 확인과 재시도
 
-### 48시간 경고를 확인하는 순서
+### 수집 확인과 공개 자료 상태를 확인하는 순서
 
-웹사이트의 오래된 자료 안내는 웹브라우저 시각과 `menu.source.fetched_at`의 차이가 48시간을 넘는지로 판단합니다. 이 값은 원본 수집 시각입니다. 번역만 새로 게시하거나 Pages를 다시 배포해도 바뀌지 않습니다. 공개 날짜가 모두 과거이거나 선택 날짜가 과거이면 화면은 해당 날짜 안내를 먼저 표시합니다.
+웹사이트는 공개 자료의 기준 시각인 `menu.source.fetched_at`을 표시합니다. 내용이 같으면 이 값은 유지되며 번역만 게시하거나 Pages를 다시 배포해도 바뀌지 않습니다. 따라서 공개본의 나이만으로 수집기 장애를 판단하거나 48시간 경고를 표시하지 않습니다. 공개 날짜가 모두 과거이거나 선택 날짜가 과거이면 화면은 해당 날짜 안내를 표시합니다. 수집기의 실제 최근 확인은 비공개 `source_check`에서 확인합니다.
 
 1. 웹브라우저 Network에서 Pages의 `data/current.json`과 그 포인터가 가리키는 `data/releases/<ID>/menu.json`을 확인합니다. `source.fetched_at`, `coverage`, 릴리스 ID를 기록하고 원본 식단표의 현재 내용과 대조합니다.
-2. 수집 호스트에서 `--status`를 실행합니다. `queue.completed_period`는 완료한 예정 수집 시각이고 `last_result.at`는 마지막 실행 결과를 기록한 시각입니다. 실제 원본 수집 시각과 구별합니다. `queue.pending`이 있으면 `period`, `phase`, `attempts`, `next_attempt_at`, `last_error`를 확인합니다.
+2. 수집 호스트에서 `--status`를 실행합니다. `source_check.source.fetched_at`은 구조·현재 날짜 검사를 통과한 최근 원본 확인 시각입니다. `queue.completed_period`는 완료한 예정 슬롯이고 `last_result.at`는 마지막 실행 결과 기록 시각입니다. `queue.pending`이 있으면 `period`, `phase`, `attempts`, `next_attempt_at`, `last_error`를 확인합니다.
 3. 마지막 실행 시각도 오래되었다면 호스트의 전원·잠자기·로그인 또는 서비스 상태와 자동 호출 로그를 확인합니다. 최근 실행이 실패했다면 `last_result.reason`과 수집 오류를 확인합니다. `waiting`이면 기록한 재시도 시각을 지킵니다. 번역 상태만 실패했다면 수집 완료와 Drive 게시 여부를 별도로 확인합니다.
-4. 익명 다운로드한 Drive `current.json`의 `release_id`와 `menu.source.fetched_at`를 Pages 값과 비교합니다. Drive도 오래되었다면 수집·인증·업로드 경로를 조사합니다. Drive는 최신인데 Pages ID가 다르면 Actions의 다운로드·검증·배포 결과를 확인하고 [수동 배포](deployment.md#github-pages에-화면-코드-게시하기)를 요청합니다.
+4. 익명 다운로드한 Drive `current.json`의 `release_id`와 Pages 값을 비교합니다. 내용이 바뀌지 않았다면 오래된 공개 기준 시각은 정상입니다. 원본 확인에 실패했으면 수집·인증 경로를, 원본을 확인했지만 게시에 실패했으면 Drive 업로드 경로를 조사합니다. Drive와 Pages ID가 다르면 `deployment`와 Actions의 다운로드·검증·배포 결과를 확인합니다. 배포 작업은 별도로 재시도하며 필요하면 [수동 배포](deployment.md#github-pages에-화면-코드-게시하기)를 요청합니다.
 5. Drive와 Pages ID가 같아도 웹브라우저가 이전 자료를 보이면 페이지를 다시 불러오고 Network의 실제 응답을 확인합니다. 번역 보완만으로도 릴리스 ID가 바뀔 수 있으므로 새 ID와 새 원본 수집을 구별합니다.
 
-`--status`는 원격 상태를 확인하지 않습니다. 웹사이트의 경고도 호스트·인증·자동 실행의 원인을 진단하지 않습니다. 단계마다 실제 수집 시각과 게시본 ID를 비교합니다.
+`--status`는 원격 상태를 확인하지 않습니다. 공개 페이지는 수집 호스트의 비공개 상태를 읽지 않으므로 수집기의 가동 여부를 보여 주지 않습니다. 실제 확인 기록, Drive 게시본, Pages 게시본을 단계별로 대조합니다.
 
 ### 상태와 준비본 보존
 
@@ -63,6 +66,8 @@ Drive·directory 모드에서는 수집과 번역이 같은 잠금 아래 별도
 | 보존할 대상 | 의미 |
 | --- | --- |
 | `queue.json`, `last-result.json` | 완료/대기 수집 시각·시도·대기·오류와 최근 결과입니다. |
+| `source-check.json` | 검증한 최근 원본의 주소·확인 시각·HTML 해시와 날짜 범위입니다. 게시 실패 후에도 원본 확인 성공은 기록하며 준비본 재전송·번역만 실행할 때는 갱신하지 않습니다. |
+| `pages-deployment.json` | Pages 배포 대상·요청·실행 확인·재시도 기록입니다. Drive 게시 및 수집 큐와 별도로 유지합니다. |
 | `translation-state.json` | 검증한 중간/재사용 번역과 마지막 사용일·보호 여부를 함께 저장합니다. 공개 파일이 아닙니다. |
 | `translation-work.json` | 번역 대상·준비 게시본 ID, 시도·재시도 시각·안전한 오류와 자동 재시도 중지 상태입니다. 수집 큐와 별도입니다. |
 | `translation-checkpoint.json` | 전환 전 중간 번역입니다. 새 번역 상태가 생기기 전 한 번만 읽고 이후 재병합하지 않습니다. |
@@ -106,7 +111,7 @@ python3 -m scripts.local_refresh --config /path/to/worker.toml --status
 
 ## 설정 파일의 경로·모델·게시 값
 
-[`config/worker.drive.example.toml`](../config/worker.drive.example.toml)은 상대 경로의 Drive 예제입니다. `load_worker_config`는 `[paths]`, `[inference]`, `[resources]`, `[publication]`과 선택적인 `[retention]`을 받습니다. 보관 설정 생략 시 아래 기본값을 적용하며 알 수 없는 키·0 이하 한도·잘못된 형식을 거절합니다. 상대 경로는 TOML 위치 기준이며 symlink의 실제 경로도 확인합니다. `~`·환경변수는 확장하지 않습니다.
+[`config/worker.drive.example.toml`](../config/worker.drive.example.toml)은 상대 경로의 Drive 예제입니다. `load_worker_config`는 `[paths]`, `[inference]`, `[resources]`, `[publication]`과 선택적인 `[retention]`, `[deployment]`를 받습니다. 보관 설정 생략 시 아래 기본값을 적용하며 알 수 없는 키·0 이하 한도·잘못된 형식을 거절합니다. 상대 경로는 TOML 위치 기준이며 symlink의 실제 경로도 확인합니다. `~`·환경변수는 확장하지 않습니다.
 
 | 키 | Drive 운영에서의 의미 |
 | --- | --- |
@@ -124,6 +129,7 @@ python3 -m scripts.local_refresh --config /path/to/worker.toml --status
 | `publication.mode` | Drive 설치는 `drive`입니다. |
 | `publication.remote` | 인증된 rclone remote 이름이며 `:`로 끝납니다. |
 | `publication.folder_id`, `file_id` | 목적지 폴더와 `current.json`의 ID입니다. 영문자·숫자·밑줄·하이픈 10~200자입니다. |
+| `deployment.repository`, `workflow` | Drive 게시 후 Pages 배포를 요청할 `owner/repository`와 workflow 파일 이름입니다. 이 선택 설정을 생략하면 자동 배포를 요청하지 않습니다. |
 
 checkout/state/public 세 경로는 같거나 서로 포함할 수 없습니다. managed의 `binary`, `models_dir`, `log_dir`도 명시해야 하며 모델/로그는 checkout·데이터 준비 폴더와 겹칠 수 없습니다. binary는 데이터 준비 폴더 안에 둘 수 없습니다. 경로는 아직 없어도 선언할 수 있지만 기존 경로의 파일/폴더 종류가 다르면 거절합니다. 설정 읽기는 모델·Drive 인증·호스트 적합성을 확인하거나 수집기를 활성화하지 않습니다.
 
@@ -160,9 +166,9 @@ min_available_bytes = 34359738368
 max_load_per_cpu = 0.6
 ```
 
-이 블록은 전체 설정의 일부입니다. `[publication]`의 실제 remote·폴더/파일 ID와 `[retention]`을 함께 유지합니다. 모델을 바꾸면 `model`과 실제 `revision`도 바꿉니다. `configure_drive`는 생성 기본값과 다른 기존 설정을 충돌로 처리하므로 Linux용으로 조정한 설정을 다시 덮어쓰는 도구로 사용하지 않습니다.
+이 블록은 전체 설정의 일부입니다. `[publication]`의 실제 remote·폴더/파일 ID, 자동 Pages 요청에 사용할 `[deployment]`와 `[retention]`을 함께 유지합니다. 모델을 바꾸면 `model`과 실제 `revision`도 바꿉니다. `configure_drive`는 생성 기본값과 다른 기존 설정을 충돌로 처리하므로 Linux용으로 조정한 설정을 다시 덮어쓰는 도구로 사용하지 않습니다.
 
-[`deploy/mensa-refresh.service`](../deploy/mensa-refresh.service)·[timer](../deploy/mensa-refresh.timer)의 `WorkingDirectory`, Python 경로, `ExecStart --config`, `User`·`Group`, `ReadWritePaths`를 실제 배치에 맞춥니다. 위 예에서는 `/var/lib/mensa/private`와 `/var/lib/mensa/publication`에 쓰기를 허용해야 합니다. `ProtectHome=true` 조건에서도 실행 계정이 rclone 인증 설정을 읽을 수 있게 준비합니다. 기본 홈 밖에 둔다면 서비스에 `RCLONE_CONFIG` 경로를 지정하고 파일을 비공개로 관리합니다.
+[`deploy/mensa-refresh.service`](../deploy/mensa-refresh.service)·[timer](../deploy/mensa-refresh.timer)의 `WorkingDirectory`, Python 경로, `ExecStart --config`, `User`·`Group`, `ReadWritePaths`를 실제 배치에 맞춥니다. 위 예에서는 `/var/lib/mensa/private`와 `/var/lib/mensa/publication`에 쓰기를 허용해야 합니다. `ProtectHome=true` 조건에서도 실행 계정이 rclone과 GitHub CLI의 인증 설정을 읽을 수 있게 준비합니다. 기본 홈 밖에 둔다면 서비스에 `RCLONE_CONFIG`와 `GH_CONFIG_DIR` 경로를 지정하고 인증 파일을 비공개로 관리합니다. 서비스 환경에서도 `rclone`과 `gh` 실행 파일을 찾을 수 있어야 합니다.
 
 같은 서비스 계정에서 `python3 -m scripts.local_refresh --config /etc/mensa/worker.toml --status`를 확인합니다. 최초 설치에서는 호스트에 맞게 조정한 서비스·timer 파일을 배치하고 활성화합니다.
 
@@ -228,11 +234,21 @@ https://drive.usercontent.google.com/download?id=FILE_ID&export=download&authuse
 
 `FILE_ID`는 `current.json`의 파일 ID이며 폴더 ID와 다릅니다. 익명 HTTP 요청과 실제 Actions 실행에서 성공 상태·JSON 본문을 확인합니다. 서버 측 다운로드이므로 Drive 응답의 브라우저 CORS 허용은 필요하지 않습니다. Drive 로그인 화면이나 HTML 다운로드 확인 페이지는 성공한 데이터 응답이 아닙니다. 수집기는 `publication.file_id`를 사용하고 Pages 배포 실행기에는 Actions 변수로 같은 파일 ID를 전달합니다. 브라우저용 API 키는 필요하지 않습니다.
 
-Actions의 `Deploy Pages and menu data`는 매시 17분·47분 예약으로 확인하고 Drive 게시본이 현재 Pages와 다르면 배포합니다. 같은 게시본이면 예약 배포를 생략합니다. main push·수동 요청은 코드와 데이터를 함께 배포합니다. 예약은 지연되거나 비활성화될 수 있어 30분 이내 반영을 보장하지 않습니다. 다음 예약을 기다리지 않고 요청하려면 [수동 실행 명령](deployment.md#github-pages에-화면-코드-게시하기)을 사용합니다. 다운로드·검증·빌드가 실패하면 기존 Pages 배포를 유지합니다. Drive 게시 완료와 Pages 반영 완료는 별도 단계이므로 두 릴리스 ID를 대조합니다.
+수집기는 Drive 게시본을 별도 배포 상태와 대조하고 아직 반영하지 않은 릴리스를 `workflow_dispatch`로 요청합니다. `pages-deployment.json`을 먼저 기록하고 실행을 조회하므로 응답을 잃거나 수집기가 다시 시작해도 확인을 이어갑니다. 배포 실패는 다음 호출에서 재시도하며 새 메뉴 수집이나 번역을 실패로 바꾸지 않습니다. 업로드 직후 로컬 배포 기록을 쓰기 전에 종료되어도 다음 실행이 Drive 현재본에서 배포 대상을 복구합니다.
+
+운영자는 `[deployment]`에 아래 값을 설정하고 수집기 실행 계정의 기존 `gh` 인증에 해당 저장소의 Actions 실행 권한이 있는지 확인합니다. 자격 증명은 TOML에 넣지 않습니다. 이 설정이 없으면 Drive 게시만 수행하므로 Pages는 main push 또는 수동 배포로 갱신해야 합니다.
+
+```toml
+[deployment]
+repository = "garlicvread/2026_KIST_EU_accelerating_MENSA_menu_lookup"
+workflow = "update-and-deploy.yml"
+```
+
+Actions의 `Deploy Pages and menu data`는 요청한 `release_id`가 현재 Drive 묶음과 맞는지 확인하며 같은 Pages 게시본이면 데이터 배포를 생략합니다. Actions의 정기 확인은 없습니다. main push·일반 수동 요청은 코드와 데이터를 함께 배포합니다. 수동 요청은 [실행 명령](deployment.md#github-pages에-화면-코드-게시하기)을 사용합니다. 다운로드·검증·빌드가 실패하면 기존 Pages 배포를 유지합니다. Drive 게시 완료와 Pages 반영 완료는 별도 단계이므로 두 릴리스 ID를 대조합니다.
 
 배포 실행은 `build`(검사·Drive 읽기·빌드·업로드)와 그 성공을 기다리는 `deploy`(Pages 게시)로 나뉩니다. `deploy`만 실패했다면 [실패 작업만 재실행하는 절차](deployment.md#github-pages에-화면-코드-게시하기)로 이미 올린 파일을 재사용합니다. 파일이 만료됐으면 새 실행을 시작합니다. 업로드 성공 직후 `No artifacts named "github-pages"`가 발생한 로그를 메뉴·번역 검증 실패로 해석하지 마세요.
 
-폴더 안의 예약 이름은 `current.json` 한 개입니다. 수집기는 기존 파일의 ID와 내용을 확인하고 같은 파일을 갱신합니다. 이름 중복·ID 불일치·유효하지 않은 기존 묶음은 오류로 처리합니다. 폴더의 다른 파일을 삭제·동기화하지 않습니다. 인계 기록에는 코드 버전, 설정·비공개 상태·로컬 게시 준비 경로, remote 이름, 폴더/파일 ID, 모델/revision, 마지막 검증·완료 시각을 남기며 인증 비밀은 제외합니다.
+폴더 안의 예약 이름은 `current.json` 한 개입니다. 수집기는 기존 파일의 ID와 내용을 확인하고 같은 파일을 갱신합니다. 이름 중복·ID 불일치·유효하지 않은 기존 묶음은 오류로 처리합니다. 폴더의 다른 파일을 삭제·동기화하지 않습니다. 인계 기록에는 코드 버전, 설정·비공개 상태·로컬 게시 준비 경로, remote 이름, 폴더/파일 ID, 배포 저장소·워크플로·실행 계정, 모델/revision, 마지막 원본 확인·게시·배포 확인을 남기며 인증 비밀은 제외합니다.
 
 이 구조는 기존 Drive·GitHub Pages의 저장 공간과 사용 한도를 이용합니다. 추가 유료 호스팅·용량 구매·결제 계정 연결은 운영 절차에 포함하지 않습니다. 한도·인증·통신 오류가 나면 기존 공개 묶음을 보존하고 원인을 해결합니다.
 
@@ -301,6 +317,6 @@ python3 -m scripts.configure_drive \
 
 기본 revision은 설치된 Ollama manifest의 SHA256 digest를 읽습니다. 다른 위치의 모델은 `--model-revision`에 `/api/tags`의 정확한 digest를 지정합니다. 이 명령은 모델을 실행하거나 내려받지 않습니다. managed 실행은 실제 보고된 digest와 설정을 비교합니다. 기존 준비 데이터·설정과 충돌하거나 원격 묶음이 입력 또는 보관 정책 적용 결과와 다르면 중단합니다. 실패하면 입력과 실제 원격 결과를 보존하여 같은 대상에 재개합니다.
 
-설정 준비 후 익명 공개 읽기를 확인하고 저장소 변수 `MENSA_DRIVE_FILE_ID`를 반환된 파일 ID로 한 번 설정합니다. 검토한 운영 코드·Pages를 반영한 뒤 수집기를 재개합니다. 설정 파일을 만들었다는 사실만으로 활성화 완료를 기록하지 않습니다. 상세 순서는 [배포 안내](deployment.md)에 있습니다.
+설정 준비 후 익명 공개 읽기를 확인하고 저장소 변수 `MENSA_DRIVE_FILE_ID`를 반환된 파일 ID로 한 번 설정합니다. 자동 Pages 요청용 `[deployment]`와 실행 계정의 `gh` 인증도 확인합니다. 검토한 운영 코드·Pages를 반영한 뒤 수집기를 재개하고 실제 배포 요청을 확인합니다. 설정 파일을 만들었다는 사실만으로 활성화 완료를 기록하지 않습니다. 상세 순서는 [배포 안내](deployment.md)에 있습니다.
 
 전환 명령은 실행 계정이 소유한 `logs` 폴더를 0700, 기존 `model.log`를 0600으로 준비합니다. 로그 내용과 inode·다른 파일은 보존하고 symlink·FIFO·hardlink·다른 소유자의 경로는 원격 작업 전에 거절합니다. 기존 설정에 같은 명령을 재실행해도 이 권한 준비를 수행합니다.

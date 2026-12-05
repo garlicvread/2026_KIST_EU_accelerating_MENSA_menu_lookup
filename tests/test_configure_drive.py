@@ -34,6 +34,15 @@ class FixedDatetime(datetime):
 
 
 class ConfigureDriveTests(unittest.TestCase):
+    def test_repeat_configuration_preserves_optional_deployment_settings(self):
+        self.configure()
+        path = self.base / 'worker.toml'
+        path.write_text(path.read_text() + '\n[deployment]\nrepository = "owner/site"\nworkflow = "update-and-deploy.yml"\n')
+        before = path.read_bytes()
+        self.configure(source=False)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(load_worker_config(path).deployment.repository, 'owner/site')
+
     def setUp(self):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

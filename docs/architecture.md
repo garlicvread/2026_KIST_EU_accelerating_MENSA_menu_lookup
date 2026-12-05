@@ -18,15 +18,15 @@
 
 모델 파일과 모델 로그의 위치는 `inference` 설정에서 따로 지정합니다. Drive와 Pages에는 공개 메뉴·번역을 게시하며, 비공개 재사용 캐시는 수집 호스트의 상태 디렉터리에 저장합니다. [데이터 계약](data-contract.md)
 
-`--status`는 로컬 수집 큐·번역 작업 상태·마지막 결과를 조회합니다. 실제 실행에서는 `JobRunner`가 `worker.lock`의 OS 파일 잠금을 잡고 유지보수 검사, 수집 큐 처리, 번역 작업 판단을 차례로 수행합니다. 잠금이 이미 사용 중이면 `busy`를 반환합니다. 수집할 예약 슬롯이 없는 실행에서도 번역 작업은 재개할 수 있습니다. [작업 실행기](../mensa/jobs.py)
+`--status`는 로컬 수집 큐·원본 확인 기록·번역 작업·Pages 배포 상태·마지막 결과를 조회합니다. 실제 실행에서는 `JobRunner`가 `worker.lock`의 OS 파일 잠금을 잡고 유지보수 검사, 수집 큐 처리, 번역 작업, 별도 배포 작업을 수행합니다. 잠금이 이미 사용 중이면 `busy`를 반환합니다. 수집할 예약 슬롯이 없는 실행에서도 번역·배포 작업은 재개할 수 있습니다. [작업 실행기](../mensa/jobs.py)
 
-수집 일정은 `Europe/Berlin` 기준 매일 09:00·10:00·11:00입니다. 자동 실행기는 수집기를 호출할 기회를 제공하고, 큐가 실제로 처리할 예약 슬롯과 실패 후 대기를 결정합니다. `queue.json`의 `completed_period`는 완료한 예약 슬롯이고 `menu.source.fetched_at`은 실제 원본 수집 시각입니다. 번역 결과는 `translation-work.json`과 `last-result.json`의 `translations`에 별도로 기록합니다. [일정 계산](../mensa/schedule.py), [수집 큐](../mensa/queue.py)
+원본 확인 일정은 `Europe/Berlin` 기준 매시 00·15·30·45분입니다. 자동 실행기는 수집기를 호출할 기회를 제공하고, 큐가 실제로 처리할 예약 슬롯과 실패 후 대기를 결정합니다. `queue.json`의 `completed_period`는 완료한 예약 슬롯이고 `source-check.json`은 실제 검증한 최근 원본 관찰입니다. 공개 `menu.source.fetched_at`은 공개 자료의 기준 시각이며 내용이 같으면 유지합니다. 번역·배포 결과는 각각 `translation-work.json`, `pages-deployment.json`과 마지막 실행 결과에 별도로 기록합니다. [일정 계산](../mensa/schedule.py), [수집 큐](../mensa/queue.py)
 
 ## Drive 갱신과 복구
 
 `DriveRefreshJob`은 `publication.mode = "drive"`를 처리합니다. 새 수집은 현재 공개 Drive 묶음을 기준으로 교정과 이력을 보존하고, 원격 묶음이 없는 최초 구성에서는 로컬 준비본을 사용할 수 있습니다. 일상 데이터 갱신의 저장 대상은 로컬 상태·준비 폴더와 Drive의 `current.json`입니다. [Drive 수집 작업](../mensa/drive_refresh.py)
 
-식단 처리 순서를 맡는 [`RefreshService`](../mensa/refresh_service.py)는 새 원본의 구조·가격·현재 날짜 범위를 먼저 검사합니다. `retain_published_days`는 새 원본의 시작보다 앞선 기존 공개 날짜를 보존하고 같은 날짜는 새 값으로 교체합니다. 이어 사전·캐시의 사용할 수 있는 번역을 적용하고 모델 없이 게시합니다. 구조가 유효한 메뉴 추가·삭제·교체·중복 수 변화와 빈 식단을 이전 항목 개수로 차단하지 않습니다. 날짜 연결·가격 출처·가격표 추출은 계속 검사하며 현재 원본의 실제 가격 미기재는 `source_pending`으로 게시합니다.
+식단 처리 순서를 맡는 [`RefreshService`](../mensa/refresh_service.py)는 새 원본의 구조·가격·현재 날짜 범위를 먼저 검사하고 [`source_check.py`](../mensa/source_check.py)를 통해 실제 관찰을 비공개 상태에 기록합니다. `retain_published_days`는 새 원본의 시작보다 앞선 기존 공개 날짜를 보존하고 같은 날짜는 새 값으로 교체합니다. 날짜 보관 처리를 마친 메뉴에서 `source.fetched_at`, `source.sha256`만 제외하고 이전 메뉴와 같으면 이전 공개 메뉴를 재사용합니다. 번역 결합·사용일 기록은 계속하며 메뉴·번역이 모두 같으면 기존 게시기를 통해 같은 릴리스가 유지됩니다. 구조가 유효한 메뉴 추가·삭제·교체·중복 수 변화와 빈 식단을 이전 항목 개수로 차단하지 않습니다. 날짜 연결·개별 가격 출처·가격표 추출은 계속 검사하며 가격이 없는 메뉴에 다른 메뉴의 가격을 복사하지 않습니다.
 
 DriveRefreshJob은 검증한 날짜에서 지난 30일·오늘·원본의 미래 메뉴를 선택하고 필요한 번역만 공개합니다. [`retention.py`](../mensa/retention.py)는 기간·참조 집합·캐시 한도를 계산하고, [`retention_runtime.py`](../mensa/retention_runtime.py)는 비공개 번역과 사용 기록을 한 파일에 원자적으로 보관합니다. 새 원본에서 실제 사용한 항목만 수명을 갱신합니다. 검증된 공개 쌍은 [`DirectoryPublisher`](../mensa/releases.py)의 `data/releases/<release_id>/`에 준비하고 비공개 `drive-publication.json`에 이전 공개 릴리스·준비 ID·수집 예약 슬롯·목적지를 기록합니다. 재시도 중 공개 교정이 생기면 최신 공개본에서 다시 준비합니다.
 
@@ -38,17 +38,22 @@ DriveRefreshJob은 검증한 날짜에서 지난 30일·오늘·원본의 미래
 
 업로드 결과나 완료 기록 저장을 확인하지 못하면 다음 시도는 저널이 가리키는 같은 로컬 묶음을 재사용합니다. 준비한 묶음이 현재 날짜에 유효하지 않으면 다시 수집합니다. 목적지 설정이 바뀌거나 이전 Git 게시 번호가 남은 대기 작업은 자동으로 버리지 않고 중단합니다. 네트워크 경합·전원 손실·Drive 동시 작성까지 원자적 복구를 보장하는 구조는 아니므로 같은 목적지에는 한 워커만 연결해 주세요.
 
+[`PagesDeployment`](../mensa/pages_deployment.py)는 선택적인 `[deployment]` 설정이 있을 때 현재 Drive 릴리스를 별도 배포 상태와 대조합니다. 요청 상태를 `pages-deployment.json`에 먼저 저장하고 `release_id`를 지정하여 workflow를 실행합니다. 이후 실행 결과를 조회하고 성공을 확인한 뒤 완료로 기록합니다. 응답 유실·실패는 별도 상태에서 복구하며 더 최신 Drive 릴리스가 생기면 최신 대상으로 이어갑니다. 매 실행에 현재 Drive 내용을 확인하므로 업로드 직후 종료되어 로컬 배포 기록이 없는 경우도 복구할 수 있습니다. GitHub 장애가 수집 큐나 번역 결과를 실패로 바꾸지 않습니다.
+
 ```mermaid
 flowchart TD
   Timer[플랫폼별 자동 실행기] --> Runner[JobRunner 잠금·상태·유지보수 검사]
   Runner --> Collect[수집 큐 처리]
   Collect --> Source[예약 작업의 원본 수집·가격 검사]
-  Source --> Local[사용 가능한 번역 결합·로컬 게시 준비]
+  Source --> Check[비공개 원본 확인 기록]
+  Check --> Local[내용 비교·사용 가능한 번역 결합·로컬 게시 준비]
   Local --> Drive[Drive current.json 게시·읽기 확인]
   Collect -->|수집 큐 처리 후| Translation[번역 대기·자원·공개본 확인]
   Translation --> Improved[필요한 항목 생성·캐시 저장·게시 준비]
   Improved --> Drive
-  Drive -.->|예약·main push·수동 실행| Actions[GitHub Actions 다운로드·검증]
+  Drive --> Dispatch[별도 배포 상태·변경 릴리스 요청·결과 확인]
+  Dispatch --> Actions[GitHub Actions 다운로드·검증]
+  Code[main push·일반 수동 실행] --> Actions
   Actions --> Pages[Pages 화면·메뉴·번역]
   Pages --> Browser[웹브라우저 HTTP 요청]
 ```
@@ -77,13 +82,13 @@ Pages 교체 직후 이전 릴리스 파일이 404를 반환하면 controller가
 
 `render.ts`, `cards.ts`, `app.ts`는 일간/주간·열린 상세·초점·보조기기 안내를 관리합니다. 언어·가격·번역 변경은 선택 날짜와 열린 상세를 유지합니다. 날짜·주·보기 변경은 화면에 남은 입력의 초점을 유지하며, 사라지는 주간 하루 보기 버튼의 초점은 날짜 선택창으로 옮깁니다. [화면 렌더링](../frontend/render.ts), [카드](../frontend/cards.ts), [앱](../frontend/app.ts)
 
-오늘의 날짜와 메뉴 선택은 `Europe/Berlin`을 기준으로 계산합니다. 오래된 수집 경고는 현재 시각과 `source.fetched_at`의 차이가 48시간을 초과할 때 표시합니다. 모든 식단이 지난 날짜인 경우와 지난 날짜를 선택한 경우에는 각각 다른 안내를 표시합니다. 페이지를 새로 읽으면 현재 Pages 포인터의 게시본을 가져옵니다. [날짜·최신성 판정](../frontend/selectors.ts), [수집 지연 조사](operations.md#실패-확인과-재시도)
+오늘의 날짜와 메뉴 선택은 `Europe/Berlin`을 기준으로 계산합니다. 화면은 공개 자료의 기준 시각인 `source.fetched_at`을 표시하고 모든 식단이 지난 날짜인 경우와 지난 날짜를 선택한 경우에는 각각 다른 안내를 표시합니다. 공개본 시각의 경과만으로 수집기 장애를 추정하지 않습니다. 실제 원본 확인 기록은 수집 호스트에서만 조회합니다. 페이지를 새로 읽으면 현재 Pages 포인터의 게시본을 가져옵니다. 구형 `scope:counter` 가격은 읽기 호환성을 유지하되 가격을 확인할 수 없는 항목으로 표시합니다. [날짜·자료 상태 판정](../frontend/selectors.ts), [수집 지연 조사](operations.md#실패-확인과-재시도)
 
 ## 화면 빌드와 호환 경로
 
-`build_site.py`는 이미 컴파일된 `main.js`에서 도달하는 정적 모듈을 내용별 해시 경로로 복사합니다. CSS도 내용별 경로를 사용합니다. `--drive-file-id`는 공개 Drive JSON을 최대 16MiB·요청 60초로 읽고 게시 계약·릴리스 해시·용어집 구조를 검사합니다. `--data-dir`는 로컬 메뉴·번역을 읽습니다. 두 모드 모두 DirectoryPublisher 형식의 JSON과 화면을 새 출력 폴더에 만듭니다. 빌더는 `today=None`으로 형식을 검사하므로 원본 수집 시각과 날짜 범위는 별도로 확인합니다. 테스트 예제는 `tests/fixtures/menu-data`에 있습니다. [사이트 빌더](../scripts/build_site.py)
+`build_site.py`는 이미 컴파일된 `main.js`에서 도달하는 정적 모듈을 내용별 해시 경로로 복사합니다. CSS도 내용별 경로를 사용합니다. `--drive-file-id`는 공개 Drive JSON을 최대 16MiB·요청 60초로 읽고 게시 계약·릴리스 해시·용어집 구조를 검사합니다. `--data-dir`는 로컬 메뉴·번역을 읽습니다. 두 모드 모두 DirectoryPublisher 형식의 JSON과 화면을 새 출력 폴더에 만듭니다. 빌더는 `today=None`으로 형식을 검사하므로 공개 자료의 기준 시각·날짜 범위와 수집기의 실제 확인 상태는 별도로 확인합니다. 테스트 예제는 `tests/fixtures/menu-data`에 있습니다. [사이트 빌더](../scripts/build_site.py)
 
-CI는 PR과 main 변경을 검사합니다. Pages 워크플로는 main push·수동 요청·매시 17분과 47분의 예약으로 실행하며, `MENSA_DRIVE_FILE_ID`에 지정한 공개 데이터를 사용합니다. 예약 실행에서는 Pages의 현재 포인터와 새 빌드의 포인터를 비교합니다. 두 포인터가 다르거나 현재 포인터를 읽지 못하면 새 배포물을 게시합니다. 데이터는 Actions 배포물로 전달되고 데이터 갱신만으로 Git 커밋·PR을 만들지 않습니다. 실제 웹페이지 반영은 워크플로 실행과 배포가 완료된 시점에 결정됩니다. 배포용 Actions 첨부파일의 보관 기간은 1일입니다. [CI](../.github/workflows/ci.yml), [Pages 배포](../.github/workflows/update-and-deploy.yml)
+CI는 PR과 main 변경을 검사합니다. Pages 워크플로는 main push·수동 요청으로 실행하며 `MENSA_DRIVE_FILE_ID`에 지정한 공개 데이터를 사용합니다. 수집기의 데이터 요청에는 `release_id`가 포함됩니다. 요청한 릴리스와 Drive의 실제 릴리스를 대조하며 Pages 포인터가 이미 같으면 업로드·배포를 생략합니다. 일반 수동 요청과 코드 push는 코드·데이터를 함께 배포합니다. 정기 확인용 cron과 데이터 Git 커밋·PR은 사용하지 않습니다. 실제 웹페이지 반영은 워크플로 실행과 배포가 완료된 시점에 결정됩니다. 배포용 Actions 첨부파일의 보관 기간은 1일입니다. [CI](../.github/workflows/ci.yml), [Pages 배포](../.github/workflows/update-and-deploy.yml)
 
 DataClient는 배포물 안의 상대 JSON 경로만 사용합니다. 명시적인 `directory`·`github` WorkerConfig와 관련 코드는 기존 설치 호환용으로 남아 있습니다. 기존 Git 게시 큐·`snapshot-journal.json`·복구 참조는 전환 전에 정리 여부를 검토하고 보존합니다. 이 호환 경로는 Drive 설치의 일상 게시나 복구 절차가 아닙니다.
 
@@ -97,6 +102,8 @@ DataClient는 배포물 안의 상대 JSON 경로만 사용합니다. 명시적�
 | 검토 문구 | [`data/editorial-translations.json`](../data/editorial-translations.json), [`notice-translations.json`](../data/notice-translations.json) |
 | 전체 게시 검사 | [`mensa/publication.py`](../mensa/publication.py), [`notice_contract.py`](../mensa/notice_contract.py) |
 | Drive 게시·재개 | [`mensa/drive_publication.py`](../mensa/drive_publication.py), [`drive_refresh.py`](../mensa/drive_refresh.py) |
+| 실제 원본 확인 기록 | [`mensa/source_check.py`](../mensa/source_check.py) |
+| 변경 릴리스의 Pages 배포·재시도 | [`mensa/pages_deployment.py`](../mensa/pages_deployment.py) |
 | 최초 전환 설정 | [`scripts/configure_drive.py`](../scripts/configure_drive.py) |
 | 설정·자원·큐 | [`mensa/config.py`](../mensa/config.py), [`resources.py`](../mensa/resources.py), [`jobs.py`](../mensa/jobs.py) |
 | 데이터 요청·화면 | [`frontend/data_client.ts`](../frontend/data_client.ts), [`app.ts`](../frontend/app.ts) |

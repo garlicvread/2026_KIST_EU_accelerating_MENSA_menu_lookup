@@ -17,6 +17,7 @@ from mensa.maintenance import (ensure_capacity, record_prepared_release, record_
 from mensa.publication import validate_publication
 from mensa.refresh_service import RefreshService
 from mensa.releases import DirectoryPublisher
+from mensa.source_check import record_source_check
 from mensa.translation_runtime import resume_configured_translations
 from mensa.translation_work import (adopt_legacy_failure, available_translations,
                                      load_translation_state, run_translation_work)
@@ -83,6 +84,7 @@ class DirectoryRefreshJob:
             publisher=lambda menu, candidate, *, previous: self._publish(
                 publisher, menu, candidate, today, previous),
             menu_transform=lambda menu: retain_menu(menu, today, self._config.retention),
+            on_source_checked=lambda menu: record_source_check(self._config, menu),
         )
         return service.refresh(previous, cache, phrases)
 

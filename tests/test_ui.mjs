@@ -38,6 +38,18 @@ function pricedSnapshot() {
   };
 }
 
+test('unchanged older content shows its source date without claiming the collector stopped', async () => {
+  const snapshot = pricedSnapshot();
+  snapshot.source.fetched_at = '2026-09-15T10:00:00Z';
+  const { nodes, start } = await browserHarness({ snapshot });
+  await start();
+  assert.equal(nodes.get('freshness-note').hidden, true);
+  assert.match(nodes.get('snapshot-source-time').textContent, /2026/);
+  assert.match(nodes.get('snapshot-source-time').textContent, /15/);
+  assert.doesNotMatch(nodes.get('snapshot-source-time').textContent, /마지막 수집|이틀/);
+  assert.match(nodes.get('snapshot-source-time').textContent, /자료 기준/);
+});
+
 
 // browserHarness는 실제로 컴파일한 화면 구성·메뉴 로딩 조정·JSON 요청 코드를 DOM 테스트 대체물과 함께 실행합니다. 요소 재사용과 입력 초점 유지 동작을 확인하도록 대체물이 요소의 동일성과 초점을 보존합니다.
 async function browserHarness({ snapshot, cache, language = 'ko', storage, translationPromise, clock = () => new Date('2026-09-21T10:00:00Z') } = {}) {

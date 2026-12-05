@@ -1,0 +1,41 @@
+"""워크플로가 실제 실행하는 게시 판단 코드를 독립된 입력으로 검사합니다."""
+
+import io
+import json
+import os
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+import textwrap
+import unittest
+from unittest.mock import patch
+
+
+WORKFLOW = Path(__file__).resolve().parents[1] / '.github/workflows/update-and-deploy.yml'
+FIRST, SECOND = 'a' * 64, 'b' * 64
+
+
+class PagesWorkflowTests(unittest.TestCase):
+    def decision(self, requested, current, published):
+        script = textwrap.dedent(re.search(r"python - <<'PYTHON'\n(.*?)\n          PYTHON", WORKFLOW.read_text(), re.S).group(1))
+        with TemporaryDirectory() as folder:
+            output = Path(folder) / 'output'
+            environment = {'RELEASE_ID': requested, 'EVENT_NAME': 'workflow_dispatch',
+                           'PAGES_BASE_URL': 'https://example.test/menu', 'GITHUB_OUTPUT': str(output)}
+            payload = json.dumps({'schema_version': 1, 'release_id': current})
+            response = io.BytesIO(json.dumps({'schema_version': 1, 'release_id': published}).encode())
+            with patch.dict(os.environ, environment), patch.object(Path, 'read_text', return_value=payload), \
+                    patch('urllib.request.urlopen', return_value=response):
+                exec(compile(script, str(WORKFLOW), 'exec'), {})
+            return output.read_text()
+
+    def test_superseded_release_skips_publication_without_failing_workflow(self):
+        self.assertEqual(self.decision(FIRST, SECOND, FIRST), 'changed=false\nsuperseded=true\n')
+        self.assertIn('- name: Superseded data request', WORKFLOW.read_text())
+
+    def test_identical_data_dispatch_skips_artifact_and_deployment(self):
+        self.assertEqual(self.decision(FIRST, FIRST, FIRST), 'changed=false\nsuperseded=false\n')
+
+    def test_changed_data_dispatch_and_manual_code_publication_build(self):
+        self.assertEqual(self.decision(FIRST, FIRST, SECOND), 'changed=true\nsuperseded=false\n')
+        self.assertEqual(self.decision('', FIRST, FIRST), 'changed=true\nsuperseded=false\n')

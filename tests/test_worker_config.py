@@ -25,12 +25,15 @@ class WorkerConfigTests(unittest.TestCase):
         self.resources = {'platform': 'linux', 'min_available_bytes': 1024, 'max_load_per_cpu': 1.5}
         self.publication = {'mode': 'directory'}
         self.retention = None
+        self.deployment = None
 
     def write_config(self):
         tables = {'paths': self.paths, 'inference': self.inference,
                   'resources': self.resources, 'publication': self.publication}
         if self.retention is not None:
             tables['retention'] = self.retention
+        if self.deployment is not None:
+            tables['deployment'] = self.deployment
         lines = []
         for name, values in tables.items():
             lines.append(f'[{name}]')
@@ -202,6 +205,36 @@ class WorkerConfigTests(unittest.TestCase):
         self.assertIsNone(result.publication.repository)
         self.assertIsNone(result.publication.workflow)
         self.assertEqual(set(self.root.rglob('*')), before)
+
+    def test_optional_pages_deployment_keeps_drive_and_legacy_destinations_separate(self):
+        self.write_config()
+        self.assertIsNone(self.load().deployment)
+        self.publication = {'mode': 'drive', 'remote': 'my-drive:',
+                            'folder_id': 'folder_1234567890', 'file_id': 'snapshot_1234567890'}
+        self.deployment = {'repository': 'Example_Owner/menu-site', 'workflow': 'publish.yaml'}
+        self.write_config()
+        before = set(self.root.rglob('*'))
+        result = self.load()
+        self.assertEqual(result.deployment.repository, 'Example_Owner/menu-site')
+        self.assertEqual(result.deployment.workflow, 'publish.yaml')
+        self.assertIsNone(result.publication.repository)
+        self.assertEqual(set(self.root.rglob('*')), before)
+
+    def test_deployment_rejects_incomplete_unsafe_and_non_drive_declarations(self):
+        self.publication = {'mode': 'drive', 'remote': 'my-drive:',
+                            'folder_id': 'folder_1234567890', 'file_id': 'snapshot_1234567890'}
+        valid = {'repository': 'owner/menu', 'workflow': 'deploy.yml'}
+        for declaration in ({}, {'repository': 'owner/menu'},
+                            {**valid, 'repository': '--help'},
+                            {**valid, 'workflow': '../deploy.yml'}, {**valid, 'token': 'not-accepted'}):
+            with self.subTest(declaration=declaration):
+                self.deployment = declaration
+                self.write_config()
+                self.assert_invalid('deployment')
+        self.deployment = valid
+        self.publication = {'mode': 'directory'}
+        self.write_config()
+        self.assert_invalid('deployment')
 
     def test_drive_publication_rejects_paths_options_and_missing_ids(self):
         valid = {'mode': 'drive', 'remote': 'gdrive:',

@@ -89,9 +89,9 @@ class InstallLocalWorkerTests(unittest.TestCase):
         runner = JobRunner(self.base, resources=lambda: (True, 'ready'),
                            work=lambda state: collected.append(state['pending']['period']))
         result = runner.run(datetime(2026, 10, 1, 17, tzinfo=timezone.utc))
-        self.assertEqual(result, {'status': 'completed', 'period': '2026-10-01T11:00'})
-        self.assertEqual(collected, ['2026-10-01T11:00'])
-        self.assertEqual(json.loads(queue.read_text())['completed_period'], '2026-10-01T11:00')
+        self.assertEqual(result, {'status': 'completed', 'period': '2026-10-01T19:00'})
+        self.assertEqual(collected, ['2026-10-01T19:00'])
+        self.assertEqual(json.loads(queue.read_text())['completed_period'], '2026-10-01T19:00')
 
     def test_missing_dedicated_checkout_has_no_installation_side_effects(self):
         self.worker.unlink()
