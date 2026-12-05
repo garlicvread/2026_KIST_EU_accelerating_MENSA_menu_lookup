@@ -41,15 +41,41 @@ class QueueTests(unittest.TestCase):
         state["pending"].update(phase="publish", commit_sha="a" * 40, run_id=123)
         return state
 
-    def test_schedule_uses_three_berlin_morning_slots(self):
-        cases = [(7, 0, "2026-09-21T09:00"), (8, 0, "2026-09-21T10:00"),
-                 (9, 0, "2026-09-21T11:00"), (6, 59, "2026-09-20T11:00")]
+    def test_schedule_uses_every_berlin_quarter_hour(self):
+        cases = [(7, 0, "2026-09-21T09:00"), (8, 14, "2026-09-21T10:00"),
+                 (8, 15, "2026-09-21T10:15"), (8, 44, "2026-09-21T10:30"),
+                 (6, 59, "2026-09-21T08:45"), (21, 59, "2026-09-21T23:45"),
+                 (22, 0, "2026-09-22T00:00")]
         for hour, minute, expected in cases:
             self.assertEqual(queue.due_period(datetime(2026, 9, 21, hour, minute, tzinfo=timezone.utc)), expected)
 
     def test_schedule_uses_berlin_winter_offset(self):
-        self.assertEqual(queue.due_period(datetime(2026, 12, 28, 7, 59, tzinfo=timezone.utc)), "2026-12-27T11:00")
+        self.assertEqual(queue.due_period(datetime(2026, 12, 28, 7, 59, tzinfo=timezone.utc)), "2026-12-28T08:45")
         self.assertEqual(queue.due_period(datetime(2026, 12, 28, 8, 0, tzinfo=timezone.utc)), "2026-12-28T09:00")
+
+    def test_quarter_hour_periods_preserve_legacy_dates_and_reject_invalid_minutes(self):
+        from mensa.schedule import validate_period
+        for value in ('2026-09-21', '2026-09-21T09:00', '2026-09-21T10:00',
+                      '2026-09-21T11:00', '2026-09-21T00:15', '2026-09-21T23:45'):
+            self.assertEqual(validate_period(value), value)
+        for value in ('2026-09-21T24:00', '2026-09-21T12:01', '2026-09-21T12:60',
+                      '2026-02-30T12:00', '2026-09-21T9:00'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_period(value)
+
+    def test_next_quarter_hour_collects_and_same_slot_stays_completed(self):
+        state = queue.completed(self.pending())
+        self.assertEqual(queue.reconcile(state, NOW + timedelta(minutes=14)), state)
+        following = queue.reconcile(state, NOW + timedelta(minutes=15))
+        self.assertEqual(following['pending']['period'], '2026-09-21T10:15')
+
+    def test_spring_and_autumn_use_berlin_wall_clock_slots(self):
+        cases = [('2026-03-29T00:59:00+00:00', '2026-03-29T01:45'),
+                 ('2026-03-29T01:00:00+00:00', '2026-03-29T03:00'),
+                 ('2026-10-25T00:15:00+00:00', '2026-10-25T02:15'),
+                 ('2026-10-25T01:15:00+00:00', '2026-10-25T02:15')]
+        for value, expected in cases:
+            self.assertEqual(queue.due_period(datetime.fromisoformat(value)), expected)
 
 
     def test_corrupt_state_is_rejected_instead_of_losing_pending_work(self):
@@ -59,13 +85,22 @@ class QueueTests(unittest.TestCase):
                 queue.load_state(self.path)
 
 
-    def test_missed_collection_weeks_coalesce_and_reset_retry_state(self):
+    def test_missed_collection_weeks_coalesce_without_erasing_source_failure_attempts(self):
         state = queue.failed(self.pending(), "offline", NOW)
         fresh = queue.reconcile(state, NOW + timedelta(weeks=4))
         self.assertEqual(fresh["pending"]["period"], "2026-10-19T10:00")
-        self.assertEqual(fresh["pending"]["attempts"], 0)
-        self.assertIsNone(fresh["pending"]["next_attempt_at"])
+        self.assertEqual(fresh["pending"]["attempts"], 1)
+        self.assertEqual(fresh["pending"]["next_attempt_at"], state['pending']['next_attempt_at'])
         self.assertEqual(state["pending"]["period"], "2026-09-21T10:00")
+
+    def test_quarter_hour_source_failures_keep_increasing_backoff_across_new_slots(self):
+        failed = queue.failed(self.pending(), 'source unavailable', NOW)
+        retry = queue.reconcile(failed, NOW + timedelta(minutes=15))
+        self.assertEqual(retry['pending']['period'], '2026-09-21T10:15')
+        self.assertEqual(retry['pending']['attempts'], 1)
+        again = queue.failed(retry, 'source unavailable', NOW + timedelta(minutes=15))
+        self.assertEqual(again['pending']['attempts'], 2)
+        self.assertEqual(datetime.fromisoformat(again['pending']['next_attempt_at']), NOW + timedelta(minutes=45))
 
     def test_publish_phase_survives_missed_weeks_and_retry_metadata_is_preserved(self):
         state = queue.failed(self.publishing(), "deployment unavailable", NOW)

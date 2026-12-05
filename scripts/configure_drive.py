@@ -9,7 +9,7 @@
 import argparse
 import copy
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 import json
 import os
@@ -38,7 +38,8 @@ from scripts.update_menu import require_current_coverage
 
 _STATE_FILES = ('queue.json', 'worker.lock', 'worker.toml', 'last-result.json',
                 'translation-checkpoint.json', 'snapshot-journal.json', 'drive-publication.json',
-                'translation-state.json', 'retention-releases.json')
+                'translation-state.json', 'retention-releases.json', 'source-check.json',
+                'pages-deployment.json')
 
 
 def _overlap(left, right):
@@ -234,6 +235,7 @@ def _inspect_state(base, checkout, data_dir, remote, folder_id, model_revision):
         config = load_worker_config(base / 'worker.toml')
         expected = _expected_config(base, checkout, data_dir, remote, folder_id,
                                     config.publication.file_id, model_revision)
+        expected = replace(expected, deployment=config.deployment)
         if config != expected:
             raise ValueError('Existing worker config conflicts with the requested Drive configuration')
     file_id = None if config is None else config.publication.file_id
@@ -272,6 +274,8 @@ def _toml(config):
                          'folder_id': config.publication.folder_id, 'file_id': config.publication.file_id}),
         ('retention', asdict(config.retention)),
     )
+    if config.deployment is not None:
+        sections += (('deployment', asdict(config.deployment)),)
     return '\n\n'.join(f'[{name}]\n' + '\n'.join(
         f'{key} = {json.dumps(value, ensure_ascii=False)}' for key, value in values.items()
     ) for name, values in sections) + '\n'

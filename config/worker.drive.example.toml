@@ -35,6 +35,12 @@ remote = "gdrive:"
 folder_id = "REPLACE_WITH_FOLDER_ID_1234567890"
 file_id = "REPLACE_WITH_CURRENT_FILE_ID_1234567890"
 
+# Drive 내용이 바뀔 때 Pages 배포를 요청합니다. 실행 계정의 기존 gh 인증을 사용합니다.
+# 배포 설정이 없으면 Drive 게시만 수행합니다. 토큰은 이 파일에 넣지 않습니다.
+# [deployment]
+# repository = "example-owner/menu-site"
+# workflow = "update-and-deploy.yml"
+
 [retention]
 # Berlin 날짜 기준 지난 30일과 오늘·원본의 미래 날짜를 공개합니다.
 history_days = 30

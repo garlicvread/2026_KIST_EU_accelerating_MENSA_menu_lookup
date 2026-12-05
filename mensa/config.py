@@ -56,6 +56,14 @@ class PublicationSettings:
 
 
 @dataclass(frozen=True)
+class DeploymentSettings:
+    """선택적인 Drive 변경 알림의 GitHub 저장소와 Pages 워크플로를 지정합니다."""
+
+    repository: str
+    workflow: str
+
+
+@dataclass(frozen=True)
 class RetentionSettings:
     """RetentionSettings는 메뉴·번역·복구본·로그 및 생성 데이터의 유한 보관 한도를 담습니다."""
 
@@ -80,6 +88,7 @@ class WorkerConfig:
     resources: ResourceSettings
     publication: PublicationSettings
     retention: RetentionSettings = field(default_factory=RetentionSettings)
+    deployment: DeploymentSettings | None = None
 
 
 def _read_toml(config_path: Path) -> dict:
@@ -329,11 +338,25 @@ def load_worker_config(config_path: Path) -> WorkerConfig:
     엔드포인트, 모델 가중치 또는 원격 준비 상태를 확인하거나 작업자를 활성화하지 않습니다.
     """
     config = _read_toml(config_path)
-    _require_keys({key: value for key, value in config.items() if key != 'retention'},
+    _require_keys({key: value for key, value in config.items() if key not in {'retention', 'deployment'}},
                   ("paths", "inference", "resources", "publication"), config_path, "root")
     paths = _parse_paths(config["paths"], config_path)
     inference = _parse_inference(config["inference"], paths, config_path)
     resources = _parse_resources(config["resources"], config_path)
     publication = _parse_publication(config["publication"], config_path)
     retention = _parse_retention(config.get('retention', {}), config_path)
-    return WorkerConfig(paths=paths, inference=inference, resources=resources, publication=publication, retention=retention)
+    deployment = None
+    if 'deployment' in config:
+        if publication.mode != 'drive':
+            raise ValueError(f'Worker config {config_path}: deployment requires Drive publication')
+        values = _require_table(config['deployment'], 'deployment', config_path)
+        _require_keys(values, ('repository', 'workflow'), config_path, '[deployment]')
+        repository = _require_string(values, 'repository', config_path, 'deployment')
+        workflow = _require_string(values, 'workflow', config_path, 'deployment')
+        if re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*', repository) is None:
+            raise ValueError(f'Worker config {config_path}: invalid deployment.repository; expected owner/name')
+        if re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*\.ya?ml', workflow) is None:
+            raise ValueError(f'Worker config {config_path}: invalid deployment.workflow; expected a .yml/.yaml basename')
+        deployment = DeploymentSettings(repository, workflow)
+    return WorkerConfig(paths=paths, inference=inference, resources=resources, publication=publication,
+                        retention=retention, deployment=deployment)

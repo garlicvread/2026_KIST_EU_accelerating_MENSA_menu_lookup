@@ -31,7 +31,7 @@ test('date, available-week and Today navigation handles year/month bounds withou
 });
 
 
-test('selectors use explicit Berlin date, UTC Monday grouping and strict stale threshold', () => {
+test('selectors use Berlin dates and coverage without treating unchanged content as collector failure', () => {
   for (const [utc, date] of [['2026-09-20T22:30:00Z','2026-09-21'],['2026-12-20T23:30:00Z','2026-12-21']]) assert.equal(selectors.berlinToday(new Date(utc)), date);
   const defaults = [{ date: '2026-09-21' }, { date: '2026-09-25' }, { date: '2026-09-28' }];
   for (const [today, expected] of [['2026-09-21','2026-09-21'],['2026-09-26','2026-09-28'],['2026-10-01','2026-09-28']]) assert.equal(selectors.chooseDefaultDate(defaults, today), expected);
@@ -41,10 +41,10 @@ test('selectors use explicit Berlin date, UTC Monday grouping and strict stale t
   assert.deepEqual(weeks.flatMap(w => w.days.map(day => day.date)), value.days.map(day => day.date));
   assert.equal(selectors.selectedWeek(value, '2027-01-01').key, '2026-12-28'); assert.equal(selectors.selectedWeek(value, null), null);
   const options = { selectedDate: null, view: 'day', today: '2027-01-01', now: new Date('2027-01-01T12:00:00Z') };
-  assert.deepEqual(selectors.menuFreshness(value, options), { expired: false, past: false, stale: false });
+  assert.deepEqual(selectors.menuFreshness(value, options), { expired: false, past: false });
   assert.equal(selectors.menuFreshness(value, { ...options, today: '2027-02-02' }).expired, true);
   assert.equal(selectors.menuFreshness(value, { ...options, selectedDate: '2026-12-31' }).past, true);
   assert.equal(selectors.menuFreshness(value, { ...options, selectedDate: '2026-12-31', view: 'week' }).past, false);
-  assert.equal(selectors.menuFreshness(value, { ...options, now: new Date(options.now.getTime() + 1) }).stale, true);
+  assert.deepEqual(selectors.menuFreshness(value, { ...options, now: new Date('2027-01-20T12:00:00Z') }), { expired: false, past: false });
   assert.deepEqual(shuffled.map(d => d.date), [...value.days].reverse().map(d => d.date));
 });

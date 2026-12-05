@@ -152,17 +152,16 @@ class MenuSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Source inventory mismatch"):
             self.parse(html)
 
-    def test_single_trailing_price_applies_to_every_dish_in_counter(self):
+    def test_single_trailing_price_belongs_only_to_its_own_dish(self):
         records = self.parse(page(meal(name="Käsespätzle", prices="") +
                                   meal(name="Vegan: Rote Bete Puffer", prices="") +
                                   meal(name="Salatbuffet")))["days"][0]["meals"]
-        for record in records:
-            self.assertEqual(record["prices"], {"student": 350, "staff": 465, "guest": 535})
-            self.assertEqual(record["price_status"], "verified")
         for record in records[:-1]:
-            self.assertEqual(record["price_source"]["scope"], "counter")
-            self.assertEqual(record["price_source"]["name"], "Salatbuffet")
-            self.assertEqual(record["price_source"]["raw"], records[-1]["price_source"]["raw"])
+            self.assertIsNone(record["prices"])
+            self.assertEqual(record["price_status"], "source_pending")
+            self.assertEqual(record["price_source"]["name"], record["name_de"])
+            self.assertIsNone(record["price_source"]["raw"])
+        self.assertEqual(records[-1]["prices"], {"student": 350, "staff": 465, "guest": 535})
 
     def test_nontrailing_or_multiple_price_blocks_keep_individual_prices(self):
         for content in (meal(name="A") + meal(name="B", prices=""),
@@ -175,18 +174,25 @@ class MenuSourceTests(unittest.TestCase):
                 if len(records) == 3:
                     self.assertEqual(records[-1]["prices"]["student"], 450)
 
-    def test_shared_price_provenance_cannot_cross_counter_or_change_owner(self):
+    def test_legacy_inferred_prices_are_cleared_when_retaining_history(self):
+        from mensa.menu_contract import retain_published_days
         original = self.parse(page(meal(name="A", prices="") + meal(name="B")))
-        for field, value in (("location", "Other counter"), ("source_name", "Unknown dish"),
-                             ("source_raw", "S: 4,50 | M: 4,65 | G: 5,35")):
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                menu = copy.deepcopy(original)
-                record = menu["days"][0]["meals"][0]
-                if field == "location":
-                    record[field] = value
-                else:
-                    record["price_source"][field.removeprefix("source_")] = value
-                collector.validate_menu(menu)
+        dish, owner = original["days"][0]["meals"]
+        dish.update(prices=dict(owner["prices"]), price_status="verified",
+                    price_source={**owner["price_source"], "scope": "counter"})
+        collector.validate_menu(original)  # Existing bundles remain readable for migration.
+        before = copy.deepcopy(original)
+        fresh = self.parse(page(meal(date="29.09.2026"), date="29.09.2026"))
+        migrated = retain_published_days(fresh, original)
+        self.assertEqual(original, before)
+        retained, priced = migrated["days"][0]["meals"]
+        self.assertIsNone(retained["prices"])
+        self.assertEqual(retained["price_status"], "source_pending")
+        self.assertEqual(retained["price_source"], {
+            "date": migrated["days"][0]["date"], "category": retained["category"],
+            "name": "A", "raw": None})
+        self.assertEqual(priced, owner)
+        collector.validate_menu(migrated)
 
     def test_missing_price_group_fails(self):
         with self.assertRaises(ValueError):

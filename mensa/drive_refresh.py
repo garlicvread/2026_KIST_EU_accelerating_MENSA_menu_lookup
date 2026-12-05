@@ -17,6 +17,7 @@ from mensa.refresh_service import RefreshService
 from mensa.releases import DirectoryPublisher, _json_bytes, _release_id
 from mensa.retention import retain_menu, public_translations, check_bundle_size
 from mensa.schedule import BERLIN, validate_period
+from mensa.source_check import record_source_check
 from mensa.translation_runtime import resume_configured_translations
 from mensa.translation_work import (adopt_legacy_failure, available_translations,
                                      load_translation_state, run_translation_work)
@@ -81,7 +82,7 @@ class DriveRefreshJob:
     source_needs_model_resources = False
 
     def __init__(self, config, *, source, clock=None, translate=None, runtime=None,
-                 key='', translation_builder=None, publisher=None):
+                 key='', translation_builder=None, publisher=None, deployment=None):
         if not isinstance(config, WorkerConfig) or config.publication.mode != 'drive':
             raise ValueError('Drive refresh requires WorkerConfig with drive publication')
         if not callable(source) or any(port is not None and not callable(port)
@@ -102,6 +103,27 @@ class DriveRefreshJob:
         if not callable(getattr(publisher, 'publish', None)) or not callable(getattr(publisher, 'load_current', None)):
             raise TypeError('Drive publisher must provide publish and load_current')
         self._publisher = publisher
+        if deployment is None and config.deployment is not None:
+            from mensa.pages_deployment import PagesDeployment
+            deployment = PagesDeployment(config)
+        self._deployment = deployment
+
+    def deployment_work(self, now):
+        """검증한 Drive 현재 게시본으로 누락된 배포 요청까지 복구합니다."""
+        if self._deployment is None:
+            return {'status': 'disabled'}
+        try:
+            release_id = self._identity(self._publisher.load_current())
+        except Exception:
+            # Drive 조회 장애에도 이미 저장한 배포 요청의 완료 확인은 진행합니다.
+            result = self._deployment.run(now, None)
+            result['observation_error'] = 'Current Drive release could not be read'
+            return result
+        return self._deployment.run(now, release_id)
+
+    def has_prepared_publication(self, period):
+        prepared = _PublicationCheckpoint(self._config.paths.state_dir).load()
+        return prepared is not None and prepared['period'] == period
 
     def __call__(self, state):
         pending = state.get('pending') if isinstance(state, dict) else None
@@ -165,6 +187,7 @@ class DriveRefreshJob:
             validator=lambda menu, candidate: validate_publication(menu, candidate, notice_glossary=glossary),
             publisher=prepare,
             menu_transform=lambda menu: retain_menu(menu, today, self._config.retention),
+            on_source_checked=lambda menu: record_source_check(self._config, menu),
         )
         pair = service.refresh(previous, cache, phrases)
         prepared = checkpoint.load()

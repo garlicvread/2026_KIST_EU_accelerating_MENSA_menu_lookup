@@ -99,11 +99,17 @@ def retain_published_days(menu, previous):
     retained = [] if previous is None else [
         day for day in previous['days'] if day['date'] < menu['coverage']['start']
     ]
-    if not retained:
-        return menu
     combined = deepcopy(menu)
     combined['days'] = deepcopy(retained) + combined['days']
     combined['coverage']['start'] = combined['days'][0]['date']
+    # 구형 수집기가 마지막 요리의 가격을 다른 요리에 복사했던 값은 근거가 없습니다.
+    # 지난 날짜도 보존하되 해당 요리 자체의 가격이 없었다는 상태로 바로잡습니다.
+    for day in combined['days']:
+        for meal in day['meals']:
+            if meal['price_source'].get('scope') == 'counter':
+                meal.update(prices=None, price_status='source_pending', price_source={
+                    'date': day['date'], 'category': meal['category'],
+                    'name': meal['name_de'], 'raw': None})
     return combined
 
 
@@ -159,23 +165,6 @@ def _validate_schema(menu):
                 _require(meal["price_status"] == "verified", "Priced meal is not verified")
                 _require(all(type(value) is int for value in meal["prices"].values()), "Prices must be integer cents")
                 _require(meal["prices"] == _prices(provenance["raw"]), "Prices do not match raw source block")
-        # 공통 가격은 같은 날짜·판매대의 마지막 메뉴에 있는 단 하나의 가격표로 검증합니다.
-        # 다른 판매대의 값이나 여러 개의 개별 가격을 공통 가격으로 바꾸는 기록은 거부합니다.
-        counters = {}
-        for meal in day["meals"]:
-            counters.setdefault((meal["category"], meal["location"]), []).append(meal)
-        for meals in counters.values():
-            shared = [meal for meal in meals if meal["price_source"].get("scope") == "counter"]
-            if not shared:
-                continue
-            owners = [meal for meal in meals if meal["prices"] is not None and
-                      "scope" not in meal["price_source"]]
-            _require(len(owners) == 1 and owners[0] is meals[-1], "Invalid shared counter price owner")
-            owner = owners[0]
-            _require(all(meal["prices"] == owner["prices"] for meal in meals), "Counter prices disagree")
-            _require(all(meal["price_source"]["name"] == owner["name_de"] and
-                         meal["price_source"]["raw"] == owner["price_source"]["raw"] for meal in shared),
-                     "Shared price provenance does not match counter")
     _require(dates == sorted(set(dates)), "Days must be unique and ordered")
     _require(menu["coverage"] == {"start": dates[0], "end": dates[-1]}, "Coverage does not match extracted dates")
 

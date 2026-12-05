@@ -20,6 +20,7 @@ from test_publication import translation_entry
 from mensa import jobs as jobs
 from mensa.errors import GenerationError
 from mensa.config import InferenceSettings
+from mensa.schedule import due_period
 from mensa.translation_contract import source_for, source_key
 from mensa.translation_work import (load_translation_state, save_translation_state,
                                     translation_failed)
@@ -239,7 +240,7 @@ class LocalRefreshTests(unittest.TestCase):
                 def collect():
                     pending = load_state(Path(folder) / 'queue.json')['pending']
                     self.assertEqual(pending['phase'], 'collect')
-                    self.assertEqual(pending['period'], '2026-10-19T11:00')
+                    self.assertEqual(pending['period'], due_period(OFFLINE_RETURN))
                     self.assertIsNone(pending['commit_sha'])
                     self.assertIsNone(pending['run_id'])
                     self.assertIsNone(pending['dispatch_requested_at'])
@@ -252,7 +253,7 @@ class LocalRefreshTests(unittest.TestCase):
                 job.collect.assert_called_once()
                 job.publish.assert_called_once()
                 self.assertEqual(result['status'], 'completed')
-                self.assertEqual(load_state(Path(folder) / 'queue.json')['completed_period'], '2026-10-19T11:00')
+                self.assertEqual(load_state(Path(folder) / 'queue.json')['completed_period'], due_period(OFFLINE_RETURN))
                 self.assertFalse(any(call.args[:2] == ('run', 'rerun') for call in job.gh.call_args_list))
 
     def test_successful_expired_publication_only_acknowledges_its_original_period(self):
@@ -265,7 +266,7 @@ class LocalRefreshTests(unittest.TestCase):
                 clock.now.return_value = OFFLINE_RETURN
                 result = process_queue(folder, OFFLINE_RETURN, lambda: (True, 'ready'), job)
             self.assertEqual(result['status'], 'completed')
-            self.assertEqual(load_state(Path(folder) / 'queue.json')['completed_period'], '2026-09-21T11:00')
+            self.assertEqual(load_state(Path(folder) / 'queue.json')['completed_period'], due_period(NOW))
             job.collect.assert_not_called()
             job.publish.assert_not_called()
 
@@ -598,7 +599,7 @@ class GenerationWorkerTests(unittest.TestCase):
         work = Mock(side_effect=error)
         first = process_queue(self.base, NOW, self.resources, work)
         self.assertEqual(first, {'status': 'blocked', 'reason': str(error),
-                                'failure_code': 'authentication', 'retryable': False, 'period': '2026-09-21T11:00'})
+                                'failure_code': 'authentication', 'retryable': False, 'period': due_period(NOW)})
         self.assertIsNone(load_state(self.path)['pending']['next_attempt_at'])
         self.resources.reset_mock(); work.reset_mock()
         for tick in (NOW + timedelta(hours=1), NOW + timedelta(weeks=4)):
@@ -611,7 +612,7 @@ class GenerationWorkerTests(unittest.TestCase):
             self.assertEqual({key: value for key, value in recorded.items() if key != 'at'}, result)
         self.resources.assert_not_called(); work.assert_not_called()
         pending = load_state(self.path)['pending']
-        self.assertEqual(pending['period'], '2026-10-19T11:00')
+        self.assertEqual(pending['period'], due_period(NOW + timedelta(weeks=4)))
         self.assertEqual(pending['attempts'], 1)
 
     def test_explicit_retry_reenables_work_and_preserves_attempts(self):
@@ -627,7 +628,7 @@ class GenerationWorkerTests(unittest.TestCase):
         error = GenerationError('http_retryable', retry_after=3600)
         with patch.object(worker.time, 'monotonic', return_value=0):
             result = process_queue(self.base, NOW, self.resources, Mock(side_effect=error))
-        self.assertEqual(result, {'status': 'failed', 'reason': str(error), 'period': '2026-09-21T11:00',
+        self.assertEqual(result, {'status': 'failed', 'reason': str(error), 'period': due_period(NOW),
                                  'failure_code': 'http_retryable', 'retryable': True})
         self.assertEqual(load_state(self.path)['pending']['next_attempt_at'], '2026-09-21T11:00:00Z')
         self.resources.reset_mock(); work = Mock()
@@ -1006,7 +1007,8 @@ remote={json.dumps(str(remote))}
     def prepared(self, f):
         job=f.job()
         job.collect()
-        period='2026-10-01T11:00'
+        # 준비 마커와 대기열은 같은 실제 수집 slot에 속해야 복구 경계를 검사할 수 있습니다.
+        period=due_period(f.now)
         sha=f.repository().prepare_snapshot(period)
         state=reconcile({'schema_version':1,'completed_period':None,'pending':None},f.now)
         state['pending'].update(phase='publish',commit_sha=sha)
@@ -1120,12 +1122,13 @@ remote={json.dumps(str(remote))}
         for descendant,rollover in ((False,False),(True,False),(False,True)):
             with self.subTest(descendant=descendant,rollover=rollover), self.fixture() as f:
                 raced=[False]
+                maintainer=[None]
                 def race(args):
                     if args[0]=='push' and not raced[0]:
                         raced[0]=True
                         if descendant:
                             f.git_at(f.checkout,*args)
-                            f.advance(descendant=True)
+                            maintainer[0]=f.advance(descendant=True)
                             raise OSError('Lost response after successful local push')
                         f.advance()
                     return f.git_at(f.checkout,*args)
@@ -1141,7 +1144,7 @@ remote={json.dumps(str(remote))}
                 f.now=datetime(2026,10,5,10,tzinfo=timezone.utc) if rollover else f.now+timedelta(minutes=20)
                 result=process_queue(f.config.paths.state_dir,f.now,lambda:(True,'fixture ready'),f.job())
                 self.assertEqual(result['status'],'completed')
-                self.assertEqual(result['period'],'2026-10-05T11:00' if rollover else '2026-10-01T11:00')
+                self.assertEqual(result['period'],due_period(f.now))
                 R=f.git_at(f.checkout,'rev-parse','HEAD')
                 self.assertNotEqual(R,S)
                 self.assertEqual(R,f.git_at(f.remote,'rev-parse','main'))
@@ -1152,7 +1155,10 @@ remote={json.dumps(str(remote))}
                 self.assertEqual(candidate['entries'][current['translation_key']]['en']['name'],'Latest maintainer review')
                 self.assertEqual(candidate['entries'][current['translation_key']]['ko']['name'],'최신 검토 번역')
                 self.assertEqual(f.calls,['runtime-enter','generate','runtime-exit'])
-                self.assertEqual((f.collections,f.pushes,f.dispatches),(2,2,1))
+                if descendant:
+                    # 이미 원격에 있는 동일 메뉴·교정 번역은 확인 시각만 바꾼 새 커밋을 만들지 않습니다.
+                    self.assertEqual(R,maintainer[0])
+                self.assertEqual((f.collections,f.pushes,f.dispatches),(2,1 if descendant else 2,1))
 
     def test_dispatched_or_visible_run_keeps_original_snapshot_identity(self):
         with self.fixture() as f:
@@ -1216,7 +1222,7 @@ remote={json.dumps(str(remote))}
                     self.assertIsNotNone(json.loads((f.config.paths.state_dir/'snapshot-journal.json').read_text())['replacement'])
                     f.now = datetime(2026, 10, 5, 10, tzinfo=timezone.utc)
                     following = process_queue(f.config.paths.state_dir, f.now, lambda: (True, 'fixture ready'), f.job())
-                    self.assertEqual((following['status'], following['period']), ('completed', '2026-10-05T11:00'))
+                    self.assertEqual((following['status'], following['period']), ('completed', due_period(f.now)))
                     self.assertEqual((f.dispatches, f.collections), (1, 2))
                     self.assertEqual((f.checkout/'maintainer.txt').read_text(), 'Latest unrelated maintainer change\n')
                     self.assertIsNone(json.loads((f.config.paths.state_dir/'snapshot-journal.json').read_text())['replacement'])

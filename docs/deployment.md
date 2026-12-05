@@ -17,25 +17,33 @@ npm run build -- --drive-file-id FILE_ID --output .tmp/deploy-example
 
 `FILE_ID`는 해당 설치의 공개 `current.json` 파일 ID로 바꿉니다. 출력 경로는 아직 없는 폴더여야 합니다. Drive 빌드는 실행기가 JSON을 내려받아 해시·게시 계약·검토 사전을 검사하고 정적 JSON을 결과물에 포함합니다. 네트워크 없이 화면을 확인하려면 별도 출력에 `--data-dir tests/fixtures/menu-data`를 사용합니다. 두 데이터 옵션은 동시에 지정할 수 없습니다. 두 모드 모두 공개 JSON과 화면을 빌드하며 비공개 재사용 캐시·큐·모델·로그는 포함하지 않습니다.
 
-일간/주간·세 언어·가격·독일어 원문·열린 상세·날짜 이동·작은 화면을 확인합니다. 고정 예제 검사와 성공한 Drive 빌드만으로 식단 최신성이 확인되지는 않습니다. 실제 묶음의 `menu.source.fetched_at`와 날짜 범위를 별도로 확인합니다.
+일간/주간·세 언어·가격·독일어 원문·열린 상세·날짜 이동·작은 화면을 확인합니다. 고정 예제 검사와 성공한 Drive 빌드만으로 식단 최신성이 확인되지는 않습니다. 공개 자료의 기준 시각인 `menu.source.fetched_at`, 메뉴 날짜 범위와 수집 호스트의 실제 원본 확인 기록을 구별해 확인합니다.
 
 ## GitHub Pages에 화면 코드 게시하기
 
 저장소의 Actions 변수 `MENSA_DRIVE_FILE_ID`에 공개 `current.json`의 파일 ID를 넣습니다. 저장소 Settings → Secrets and variables → Actions → Variables에서 관리합니다. 값은 공개 데이터의 식별자이며 OAuth token이나 client secret을 넣는 자리가 아닙니다. 설치를 처음 연결하거나 파일 ID를 바꿀 때만 설정합니다. 매일 식단을 올릴 때 이 변수나 저장소를 변경하지 않습니다.
 
-[`ci.yml`](../.github/workflows/ci.yml)은 코드 PR·main push·수동 요청에서 Python/브라우저 검사, 고정 예제 검증과 예제 화면 빌드를 실행합니다. [`update-and-deploy.yml`](../.github/workflows/update-and-deploy.yml)은 main push·수동 `workflow_dispatch`·매시 17분과 47분 예약 실행에서 Drive 데이터를 포함해 빌드합니다. 예약 실행은 현재 Pages와 게시본이 같으면 업로드·배포를 생략합니다. 코드 변경·수동 요청에는 전체 회귀 검사를 실행하며 예약 실행은 main 코드를 컴파일하고 데이터를 검사합니다. 예약은 지연되거나 비활성화될 수 있어 30분 이내 반영을 보장하지 않습니다. 수동 요청은 다음과 같습니다.
+[`ci.yml`](../.github/workflows/ci.yml)은 코드 PR·main push·수동 요청에서 Python/브라우저 검사, 고정 예제 검증과 예제 화면 빌드를 실행합니다. [`update-and-deploy.yml`](../.github/workflows/update-and-deploy.yml)은 main push와 `workflow_dispatch`에서 Drive 데이터를 포함해 빌드하며 정기 확인용 cron은 사용하지 않습니다. 수집기가 `release_id`를 지정한 데이터 요청은 main 코드를 컴파일하고 데이터를 검사합니다. 요청 ID와 현재 Drive 묶음이 다르면 오래된 요청으로 다른 게시본을 배포하지 않습니다. 같은 Pages 게시본이면 데이터 업로드·배포를 생략합니다. 코드 변경과 ID 없는 일반 수동 요청에는 전체 회귀 검사를 실행합니다. 일반 수동 요청은 다음과 같습니다.
 
 ```sh
 gh workflow run update-and-deploy.yml --ref main --repo garlicvread/2026_KIST_EU_accelerating_MENSA_menu_lookup
 ```
 
-`build` 작업은 Python 3.12·Node.js 24·잠금 파일의 컴파일러를 사용하고 검사 후 `MENSA_DRIVE_FILE_ID`로 빌드합니다. 변경된 게시본이 있거나 코드 변경·수동 요청이면 `.tmp/pages`를 `github-pages` 배포 파일로 업로드합니다. `deploy` 작업은 `build`가 성공한 뒤에만 이 파일을 기존 GitHub Pages 주소에 배포합니다. 같은 게시본인 예약 실행에서는 업로드와 `deploy`를 생략합니다. `mensa-pages` 그룹은 진행 중인 배포를 취소하지 않습니다.
+`build` 작업은 Python 3.12·Node.js 24·잠금 파일의 컴파일러를 사용하고 검사 후 `MENSA_DRIVE_FILE_ID`로 빌드합니다. 변경된 게시본이 있거나 코드 변경·일반 수동 요청이면 `.tmp/pages`를 `github-pages` 배포 파일로 업로드합니다. `deploy` 작업은 `build`가 성공한 뒤에만 이 파일을 기존 GitHub Pages 주소에 배포합니다. 같은 게시본인 데이터 요청에서는 업로드와 `deploy`를 생략합니다. `mensa-pages` 그룹은 진행 중인 배포를 취소하지 않습니다.
 
 업로드와 배포를 같은 작업에서 연달아 실행하면 업로드 완료 직후에도 GitHub의 파일 조회가 빈 목록을 반환할 수 있습니다([배포 도구의 오류 보고](https://github.com/actions/deploy-pages/issues/451)). 두 작업을 분리하여 업로드 작업 종료 후 배포를 시작합니다. 고정 시간 대기를 추가하지 않으며 GitHub 내부 오류가 모두 사라진다고 보장하지는 않습니다.
 
-`deploy`만 실패하면 `Publish` 로그를 확인하고 Actions의 **Re-run failed jobs** 또는 `gh run rerun RUN_ID --failed --repo garlicvread/2026_KIST_EU_accelerating_MENSA_menu_lookup`로 실패 작업만 다시 실행합니다. 이때 성공한 `build`는 다시 실행하지 않아 같은 실행에 배포 파일이 중복 업로드되지 않습니다. 배포 파일의 보관 기간은 1일이므로 만료됐다면 위 수동 명령으로 새 실행을 시작해 현재 Drive 데이터를 빌드합니다. `build` 자체가 실패했다면 해당 단계의 원인을 먼저 확인합니다. Drive 수집기 큐에서 Pages 실행 번호를 찾거나 일일 게시를 다시 요청하지 않습니다.
+`deploy`만 실패하면 `Publish` 로그를 확인하고 Actions의 **Re-run failed jobs** 또는 `gh run rerun RUN_ID --failed --repo garlicvread/2026_KIST_EU_accelerating_MENSA_menu_lookup`로 실패 작업만 다시 실행할 수 있습니다. 이때 성공한 `build`는 다시 실행하지 않아 같은 실행에 배포 파일이 중복 업로드되지 않습니다. 배포 파일의 보관 기간은 1일이므로 만료됐다면 위 수동 명령으로 새 실행을 시작해 현재 Drive 데이터를 빌드합니다. 수집기가 요청한 배포는 `pages-deployment.json`과 `--status`의 `deployment`에서 확인하며 다음 호출에서 자동 재시도합니다. `build` 자체가 실패했다면 해당 단계의 원인을 먼저 확인합니다. 수집 큐를 초기화하거나 Drive 업로드를 다시 할 필요는 없습니다.
 
-성공한 실행의 코드 SHA와 공개 주소를 확인합니다. Pages의 `data/current.json`과 Drive 묶음의 `release_id`가 같아야 합니다. 웹브라우저 Network에서는 같은 Pages 사이트의 `data/current.json`, `data/releases/<ID>/menu.json`, `translations.json`을 읽는지 확인합니다. 실제 원본 수집 시각과 날짜 범위도 대조합니다. 번역만 보완해도 릴리스 ID가 바뀔 수 있으며 Pages 재배포는 `source.fetched_at`를 새로 만들지 않습니다.
+성공한 실행의 코드 SHA와 공개 주소를 확인합니다. Pages의 `data/current.json`과 Drive 묶음의 `release_id`가 같아야 합니다. 웹브라우저 Network에서는 같은 Pages 사이트의 `data/current.json`, `data/releases/<ID>/menu.json`, `translations.json`을 읽는지 확인합니다. 공개 자료 기준 시각·날짜 범위와 비공개 최근 원본 확인 기록을 대조합니다. 번역만 보완해도 릴리스 ID가 바뀔 수 있으며 Pages 재배포는 `source.fetched_at`를 새로 만들지 않습니다.
+
+## 변경 시 자동 배포 연결
+
+수집기 실행 계정의 `gh` 인증과 저장소 Actions 실행 권한을 준비하고 `worker.toml`에 `[deployment]`의 `repository`, `workflow`를 설정합니다. 값은 [운영 설정 예시](operations.md#drive-연결과-후임자-인계)를 사용합니다. API 키나 새 유료 서비스를 추가하지 않습니다. 이 설정을 생략한 기존 설치는 Drive 게시를 계속하지만 자동 Pages 요청은 하지 않습니다.
+
+전환 시 release 입력을 받는 workflow를 main에 먼저 반영하고, 같은 `worker.lock` 아래 검증된 수집기 코드와 배포 설정을 적용한 뒤 자동 실행을 재개합니다. 정기 배포를 제거한 후 자동 요청 연결을 빠뜨리지 않도록 첫 Drive 게시본에 대한 요청과 Pages ID 일치를 확인합니다. 수집기는 매 실행의 Drive 현재본도 대조하므로 업로드 성공 직후 종료되거나 새 번역만 게시된 경우에도 배포를 이어갑니다. GitHub 장애는 별도 배포 상태에 남고 다음 원본 확인을 막지 않습니다.
+
+요청 이후 Drive 내용이 바뀌면 workflow는 `Superseded data request` 단계를 성공으로 기록하고 해당 요청의 업로드·배포를 생략합니다. 수집기는 실행 성공 여부와 이 단계의 결과를 함께 확인하여 `superseded`를 배포 완료로 기록하지 않고 최신 게시본을 다시 판단합니다. 따라서 정상적인 연속 갱신이 실패 알림을 만들지 않습니다. 실제 실패 실행은 다음 재시도에서 현재 `main` 코드로 새 요청하며, 최초 실행의 코드에 고정된 재실행을 반복하지 않습니다.
 
 ## 평소 실행 코드 반영과 장애 복구
 
@@ -57,7 +65,7 @@ gh workflow run update-and-deploy.yml --ref main --repo garlicvread/2026_KIST_EU
 4. 반환된 `config_path`, `file_id`, `release_id`, `data_dir`를 기록합니다. 익명 HTTP 성공·JSON 본문과 보관 기간의 메뉴·필요한 번역을 확인합니다. 원본 가격·교정 번역과 비공개 재사용 캐시를 보존합니다. 생성 설정의 모델·revision·자원·플랫폼을 실제 호스트에 맞춥니다. main 반영 전에 `MENSA_DRIVE_FILE_ID`를 반환된 파일 ID로 설정합니다.
 5. 다시 같은 `worker.lock`을 확보하여 수집 호스트의 코드 체크아웃에서 브랜치·origin·기존 변경을 확인하고 검토한 main으로 fast-forward합니다. 다른 변경은 보존하며 reset/clean/force push로 해결하지 않습니다. 기존 코드 연결과 모델·큐 위치를 유지합니다.
 6. main 코드의 Pages 배포를 완료하고 공개 화면과 Drive의 게시본 ID가 같은지 확인한 뒤 기존 자동 실행을 재개합니다. 호출 경로와 설정이 유지된다면 자동 실행 정의를 재설치할 필요가 없습니다.
-7. 재개한 수집기의 `queue.completed_period`, Drive의 `menu.source.fetched_at`와 릴리스 ID를 대조합니다. 전자는 완료한 예약 슬롯이고 후자는 실제 수집 시각입니다. 일상 갱신 전후 Git HEAD·추적 파일이 바뀌지 않고 데이터 커밋·PR이 생기지 않는지 확인합니다. Pages의 ID가 Drive와 일치하는지 확인한 뒤 전환 완료를 기록합니다.
+7. 자동 배포용 `[deployment]`와 실행 계정의 `gh` 인증을 확인합니다. 재개한 수집기의 `queue.completed_period`, `source_check`, `deployment`, Drive·Pages의 릴리스 ID를 대조합니다. 원본 확인 시각과 공개 자료 기준 시각은 다를 수 있습니다. 일상 갱신 전후 Git HEAD·추적 파일이 바뀌지 않고 데이터 커밋·PR이 생기지 않는지 확인합니다. Pages의 ID가 Drive와 일치하는지 확인한 뒤 전환 완료를 기록합니다.
 
 ```sh
 python3 -m scripts.configure_drive \

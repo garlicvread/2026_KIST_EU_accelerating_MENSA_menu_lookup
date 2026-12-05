@@ -143,8 +143,11 @@ function meal(value: unknown, day: string, ids: Set<string>): Meal {
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value > 100_000 || value !== expected[group]) return invalid('integer source price');
     return value;
   }
-  return { ...common, price_status: 'verified',
-    prices: { student: cents('student'), staff: cents('staff'), guest: cents('guest') },
+  const amounts = { student: cents('student'), staff: cents('staff'), guest: cents('guest') };
+  // 구형 게시본의 판매대 공통 가격 추정은 화면에서 사용하지 않습니다.
+  if (shared) return { ...common, price_status: 'source_pending', prices: null,
+    price_source: { date: day, category, name, raw: null } };
+  return { ...common, price_status: 'verified', prices: amounts,
     price_source: { ...priceSource, raw } };
 }
 
@@ -164,24 +167,6 @@ export function validateMenu(input: unknown): MenuSnapshot {
     if (date <= previous) return invalid('ordered unique dates');
     previous = date;
     const meals = array(day.meals, 'meals').map(value => meal(value, date, ids));
-    // 공통 가격의 원문과 마지막 메뉴를 확인하여 다른 판매대의 가격이 섞이지 않게 합니다.
-    const counters = new Map<string, Meal[]>();
-    for (const item of meals) {
-      const key = JSON.stringify([item.category, item.location]);
-      const group = counters.get(key) ?? []; group.push(item); counters.set(key, group);
-    }
-    for (const group of counters.values()) {
-      const shared = group.filter(item => item.price_source.scope === 'counter');
-      if (shared.length === 0) continue;
-      const owners = group.filter(item => item.price_status === 'verified' && item.price_source.scope === undefined);
-      const owner = owners[0];
-      if (owners.length !== 1 || owner !== group.at(-1) || owner?.price_status !== 'verified') return invalid('shared counter price owner');
-      for (const item of group) {
-        if (item.price_status !== 'verified' || item.prices.student !== owner.prices.student ||
-            item.prices.staff !== owner.prices.staff || item.prices.guest !== owner.prices.guest) return invalid('counter prices');
-      }
-      if (shared.some(item => item.price_source.name !== owner.name_de || item.price_source.raw !== owner.price_source.raw)) return invalid('shared price provenance');
-    }
     return { date, meals };
   });
   if (days.length === 0 || days[0]?.date !== start || days[days.length - 1]?.date !== end) return invalid('coverage');

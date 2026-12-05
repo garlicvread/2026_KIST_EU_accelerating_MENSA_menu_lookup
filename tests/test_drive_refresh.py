@@ -12,12 +12,48 @@ from mensa.config import PublicationSettings
 from mensa.jobs import JobRunner
 from mensa.queue import load_state, save_state, reconcile
 from mensa.releases import DirectoryPublisher, _json_bytes, _release_id
+from mensa.schedule import due_period
 import test_directory_refresh as directory_fixture
 
 NOW = directory_fixture.NOW
 
 
 class DriveRefreshTests(unittest.TestCase):
+    def test_same_source_content_preserves_remote_pair_and_staged_releases(self):
+        with directory_fixture.DirectoryRefreshTests().fixture() as f:
+            f.menu = f.menu_for(day='22.09.2026')
+            self.setup_drive(f)
+            self.assertEqual(f.run()['status'], 'completed')
+            published = copy.deepcopy(f.remote_pair)
+            releases = set((f.public/'data/releases').iterdir())
+            f.now += timedelta(days=1)
+            f.menu['source'].update(fetched_at=f.now.isoformat(), sha256='b' * 64)
+            self.assertEqual(f.run()['status'], 'completed')
+            self.assertEqual(f.remote_pair, published)
+            self.assertEqual(set((f.public/'data/releases').iterdir()), releases)
+            checked = json.loads((f.state/'source-check.json').read_text())
+            self.assertEqual(checked['source'], f.menu['source'])
+            before = (f.state/'source-check.json').read_bytes()
+            self.assertEqual(f.run()['status'], 'idle')
+            self.assertEqual((f.state/'source-check.json').read_bytes(), before)
+
+    def test_upload_recovery_reuses_original_source_check_time(self):
+        with directory_fixture.DirectoryRefreshTests().fixture() as f:
+            self.setup_drive(f)
+            f.fail_upload = True
+            self.assertEqual(f.run()['status'], 'failed')
+            path = f.state/'source-check.json'
+            self.assertTrue(path.is_file(), 'An upload failure must not erase the accepted source check')
+            before = path.read_bytes()
+            queue = load_state(f.queue)
+            queue['pending']['next_attempt_at'] = None
+            save_state(f.queue, queue)
+            f.now += timedelta(minutes=1)
+            f.fail_upload = False
+            self.assertEqual(f.run()['status'], 'completed')
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(f.source_calls, 1)
+
     def setup_drive(self, f):
         f.config = replace(f.config, publication=PublicationSettings(
             mode='drive', repository=None, workflow=None, remote='fixture:',
@@ -350,6 +386,9 @@ class DriveTranslationLaneTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before)
             from datetime import datetime
             f.now = datetime.fromisoformat(state['next_attempt_at'])
+            queue = load_state(f.queue)
+            queue['completed_period'] = due_period(f.now)
+            save_state(f.queue, queue)
             self.assertEqual(f.run()['translations']['status'], 'idle')
             self.assertEqual(f.remote.load_current.call_count, 2)
             final = json.loads(path.read_text())
@@ -408,6 +447,9 @@ class DriveTranslationLaneTests(unittest.TestCase):
             self.assertEqual(len(f.uploads), 2)
             from datetime import datetime
             f.now = datetime.fromisoformat(state['next_attempt_at'])
+            queue = load_state(f.queue)
+            queue['completed_period'] = due_period(f.now)
+            save_state(f.queue, queue)
             result = f.run()
             self.assertEqual(result['status'], 'idle')
             self.assertEqual(result['translations']['status'], 'completed')
@@ -436,6 +478,9 @@ class DriveTranslationLaneTests(unittest.TestCase):
             self.assertEqual(result['translations']['status'], 'waiting')
             self.assertEqual(len(calls), 1)
             f.now += timedelta(minutes=16)
+            queue = load_state(f.queue)
+            queue['completed_period'] = due_period(f.now)
+            save_state(f.queue, queue)
             result = f.run()
             self.assertEqual((result['status'], result['translations']['status']), ('idle', 'completed'))
             self.assertEqual((f.source_calls, len(calls)), (1, 2))
@@ -487,7 +532,7 @@ class DriveTranslationLaneTests(unittest.TestCase):
             usage = json.loads((f.state/'translation-state.json').read_text())['usage']
             f.now += timedelta(days=1)
             state = load_state(f.queue)
-            state['completed_period'] = '2026-09-22T11:00'
+            state['completed_period'] = due_period(f.now)
             save_state(f.queue, state)
             retry_translations(f.state)
             self.assertEqual(f.run()['status'], 'idle')

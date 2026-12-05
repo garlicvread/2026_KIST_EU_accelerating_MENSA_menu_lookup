@@ -7,6 +7,7 @@ import unittest
 
 from mensa.jobs import JobRunner
 from mensa.queue import BusyError, exclusive_lock, save_state
+from mensa.schedule import due_period
 
 
 class JobMaintenanceTests(unittest.TestCase):
@@ -16,7 +17,7 @@ class JobMaintenanceTests(unittest.TestCase):
             base.chmod(0o700)
             now = datetime(2026, 9, 21, 10, tzinfo=timezone.utc)
             save_state(base/'queue.json', {'schema_version': 1,
-                'completed_period': '2026-09-21T11:00', 'pending': None})
+                'completed_period': due_period(now), 'pending': None})
             events = []
             owner = self
             class Work:

@@ -104,16 +104,23 @@ export function createRenderer(options: { document: Document; clock: () => Date;
   }
   function render(state: AppState): boolean {
     try {
+      const snapshotTime = required(document, 'snapshot-source-time', 'p');
+      snapshotTime.hidden = state.menu.status !== 'ready';
       applyLanguage(state); const content = required(document, 'menu-content', 'div');
       if (state.menu.status === 'failed') { renderError(state); return false; }
       if (state.menu.status !== 'ready') { hideNavigation(); content.setAttribute('aria-busy', 'true'); setText(loadingText, copyFor(state.language).loading); syncChildren(content, [loading]); return false; }
       const menu = state.menu.value, copy = copyFor(state.language); const now = options.clock(), today = berlinToday(now);
+      const sourceTime = new Intl.DateTimeFormat(LOCALES[state.language], {
+        timeZone: 'Europe/Berlin', year: 'numeric', month: 'short', day: 'numeric',
+        hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
+      }).format(new Date(menu.source.fetched_at));
+      setText(snapshotTime, `${copy.snapshotSource}: ${sourceTime}`);
       const heading = required(document, 'menu-heading', 'h2'), day = menu.days.find(item => item.date === state.selectedDate), week = selectedWeek(menu, state.selectedDate);
       if (!day || !week) throw new Error('Missing selected published menu');
       navigation(state, today); required(document, 'navigation', 'section').hidden = false; required(document, 'menu-toolbar', 'div').hidden = false;
       setText(heading, state.view === 'week' ? copy.weekTitle : dateLabel(day.date, state.language, { weekday: 'long', month: 'short', day: 'numeric' }));
-      const fresh = menuFreshness(menu, { selectedDate: state.selectedDate, view: state.view, today, now }); const note = required(document, 'freshness-note', 'div');
-      note.hidden = !(fresh.expired || fresh.past || fresh.stale); setText(note, fresh.expired ? copy.expiredNotice : fresh.past ? copy.pastNotice : fresh.stale ? copy.staleNotice : '');
+      const fresh = menuFreshness(menu, { selectedDate: state.selectedDate, view: state.view, today }); const note = required(document, 'freshness-note', 'div');
+      note.hidden = !(fresh.expired || fresh.past); setText(note, fresh.expired ? copy.expiredNotice : fresh.past ? copy.pastNotice : '');
       const translationNote = required(document, 'translation-note', 'div'); translationNote.hidden = state.translations.status !== 'failed' || state.language === 'de'; setText(translationNote, copy.translationsFailed);
       cards.prune(menu); setText(empty, copy.empty);
       if (state.view === 'day') { const meals = visibleMeals(day); syncChildren(daily, meals.length ? meals.map(meal => cards.render(meal, state, 'h3')) : [empty]); syncChildren(content, [daily]); }

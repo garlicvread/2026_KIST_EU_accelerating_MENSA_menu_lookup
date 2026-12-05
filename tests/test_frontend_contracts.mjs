@@ -100,7 +100,7 @@ test('price provenance rejects ambiguous or invalid labeled amounts', () => {
   assert.throws(() => contracts.validateMenu(wrongAmounts), Error, 'amounts must follow labels');
 });
 
-test('shared counter prices retain the source owner and reject cross-counter associations', () => {
+test('legacy inferred counter prices load as unknown while the owner keeps its price', () => {
   function sharedMenu() {
     const value = menu();
     const owner = value.days[0].meals[0];
@@ -112,14 +112,13 @@ test('shared counter prices retain the source owner and reject cross-counter ass
     return value;
   }
   const value = sharedMenu();
-  assert.deepEqual(contracts.validateMenu(value), value);
-  rejected(contracts.validateMenu, sharedMenu, [
-    ['other counter', m => { m.days[0].meals[0].location = 'Elsewhere'; }],
-    ['changed common price', m => {
-      m.days[0].meals[0].prices.student = 400;
-      m.days[0].meals[0].price_source.raw = 'S: 4,00 | M: 2,00 | G: 3,00';
-    }],
-  ]);
+  const before = structuredClone(value);
+  const [dish, owner] = contracts.validateMenu(value).days[0].meals;
+  assert.equal(dish.prices, null);
+  assert.equal(dish.price_status, 'source_pending');
+  assert.deepEqual(dish.price_source, { date: '2026-09-28', category: 'Menü 1', name: 'Käsespätzle', raw: null });
+  assert.deepEqual(owner, value.days[0].meals[1]);
+  assert.deepEqual(value, before);
 });
 
 test('translations validate display source, bilingual components and notice field structure', () => {
