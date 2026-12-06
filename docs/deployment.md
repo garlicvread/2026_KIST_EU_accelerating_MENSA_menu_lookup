@@ -23,19 +23,21 @@ npm run build -- --drive-file-id FILE_ID --output .tmp/deploy-example
 
 저장소의 Actions 변수 `MENSA_DRIVE_FILE_ID`에 공개 `current.json`의 파일 ID를 넣습니다. 저장소 Settings → Secrets and variables → Actions → Variables에서 관리합니다. 값은 공개 데이터의 식별자이며 OAuth token이나 client secret을 넣는 자리가 아닙니다. 설치를 처음 연결하거나 파일 ID를 바꿀 때만 설정합니다. 매일 식단을 올릴 때 이 변수나 저장소를 변경하지 않습니다.
 
-[`ci.yml`](../.github/workflows/ci.yml)은 코드 PR·main push·수동 요청에서 Python/브라우저 검사, 고정 예제 검증과 예제 화면 빌드를 실행합니다. [`update-and-deploy.yml`](../.github/workflows/update-and-deploy.yml)은 main push와 `workflow_dispatch`에서 Drive 데이터를 포함해 빌드하며 정기 확인용 cron은 사용하지 않습니다. 수집기가 `release_id`를 지정한 데이터 요청은 main 코드를 컴파일하고 데이터를 검사합니다. 요청 ID와 현재 Drive 묶음이 다르면 오래된 요청으로 다른 게시본을 배포하지 않습니다. 같은 Pages 게시본이면 데이터 업로드·배포를 생략합니다. 코드 변경과 ID 없는 일반 수동 요청에는 전체 회귀 검사를 실행합니다. 일반 수동 요청은 다음과 같습니다.
+[`ci.yml`](../.github/workflows/ci.yml)은 코드 PR·main push·수동 요청에서 Python/브라우저 검사, 고정 예제 검증과 예제 화면 빌드를 실행합니다. [`update-and-deploy.yml`](../.github/workflows/update-and-deploy.yml)은 main push와 `workflow_dispatch`에서 Drive 데이터를 포함해 빌드하며 정기 확인용 cron은 사용하지 않습니다. 수집기가 `release_id`를 지정한 데이터 요청은 main 코드를 컴파일하고 데이터를 검사합니다. 요청 ID와 새로 내려받은 Drive 묶음이 같으면 배포하며, 다르면 오래된 요청으로 다른 게시본을 배포하지 않습니다. 공개 Pages 응답은 캐시될 수 있으므로 배포 생략의 근거로 사용하지 않습니다. 내용이 같을 때 반복 요청을 억제하는 역할은 수집기의 배포 상태가 맡습니다. 코드 변경과 ID 없는 일반 수동 요청에는 전체 회귀 검사를 실행합니다. 일반 수동 요청은 다음과 같습니다.
 
 ```sh
 gh workflow run update-and-deploy.yml --ref main --repo garlicvread/2026_KIST_EU_accelerating_MENSA_menu_lookup
 ```
 
-`build` 작업은 Python 3.12·Node.js 24·잠금 파일의 컴파일러를 사용하고 검사 후 `MENSA_DRIVE_FILE_ID`로 빌드합니다. 변경된 게시본이 있거나 코드 변경·일반 수동 요청이면 `.tmp/pages`를 `github-pages` 배포 파일로 업로드합니다. `deploy` 작업은 `build`가 성공한 뒤에만 이 파일을 기존 GitHub Pages 주소에 배포합니다. 같은 게시본인 데이터 요청에서는 업로드와 `deploy`를 생략합니다. `mensa-pages` 그룹은 진행 중인 배포를 취소하지 않습니다.
+`build` 작업은 Python 3.12·Node.js 24·잠금 파일의 컴파일러를 사용하고 검사 후 `MENSA_DRIVE_FILE_ID`로 빌드합니다. 유효한 데이터 요청과 코드 변경·일반 수동 요청은 `.tmp/pages`를 `github-pages` 배포 파일로 업로드합니다. `deploy` 작업은 `build`가 성공한 뒤에만 이 파일을 기존 GitHub Pages 주소에 배포합니다. 더 최신 Drive 묶음으로 대체된 데이터 요청에서는 업로드와 `deploy`를 생략합니다. `mensa-pages` 그룹은 진행 중인 배포를 취소하지 않습니다.
 
 업로드와 배포를 같은 작업에서 연달아 실행하면 업로드 완료 직후에도 GitHub의 파일 조회가 빈 목록을 반환할 수 있습니다([배포 도구의 오류 보고](https://github.com/actions/deploy-pages/issues/451)). 두 작업을 분리하여 업로드 작업 종료 후 배포를 시작합니다. 고정 시간 대기를 추가하지 않으며 GitHub 내부 오류가 모두 사라진다고 보장하지는 않습니다.
 
 `deploy`만 실패하면 `Publish` 로그를 확인하고 Actions의 **Re-run failed jobs** 또는 `gh run rerun RUN_ID --failed --repo garlicvread/2026_KIST_EU_accelerating_MENSA_menu_lookup`로 실패 작업만 다시 실행할 수 있습니다. 이때 성공한 `build`는 다시 실행하지 않아 같은 실행에 배포 파일이 중복 업로드되지 않습니다. 배포 파일의 보관 기간은 1일이므로 만료됐다면 위 수동 명령으로 새 실행을 시작해 현재 Drive 데이터를 빌드합니다. 수집기가 요청한 배포는 `pages-deployment.json`과 `--status`의 `deployment`에서 확인하며 다음 호출에서 자동 재시도합니다. `build` 자체가 실패했다면 해당 단계의 원인을 먼저 확인합니다. 수집 큐를 초기화하거나 Drive 업로드를 다시 할 필요는 없습니다.
 
-성공한 실행의 코드 SHA와 공개 주소를 확인합니다. Pages의 `data/current.json`과 Drive 묶음의 `release_id`가 같아야 합니다. 웹브라우저 Network에서는 같은 Pages 사이트의 `data/current.json`, `data/releases/<ID>/menu.json`, `translations.json`을 읽는지 확인합니다. 공개 자료 기준 시각·날짜 범위와 비공개 최근 원본 확인 기록을 대조합니다. 번역만 보완해도 릴리스 ID가 바뀔 수 있으며 Pages 재배포는 `source.fetched_at`를 새로 만들지 않습니다.
+성공한 실행의 코드 SHA와 공개 주소를 확인합니다. 웹브라우저 Network에서 같은 Pages 사이트의 `data/publication.json` 한 응답에 `release_id`, `menu`, `translations`가 들어 있는지 확인하고 그 ID를 Drive 묶음과 대조합니다. 배포 직후 CDN이 이전의 완전한 묶음을 반환할 수 있으므로 응답의 `Age`·`Cache-Control`과 배포 실행 결과도 확인합니다. 새 응답이 확인되기 전에 배포 실패나 수집 실패로 단정하지 않습니다. 공개 자료 기준 시각·날짜 범위와 비공개 최근 원본 확인 기록을 대조합니다. 번역만 보완해도 릴리스 ID가 바뀔 수 있으며 Pages 재배포는 `source.fetched_at`를 새로 만들지 않습니다.
+
+Pages에는 배포 확인과 구버전 호환을 위한 `data/current.json` 및 현재 릴리스의 두 파일도 남습니다. 새 화면은 이 포인터를 따라 파일을 따로 요청하지 않습니다. 이전 JavaScript를 사용 중인 화면은 페이지를 새로 불러오고 Network에서 새 요청 경로를 확인해 주세요. 이 변경은 이전 게시본을 계속 보관하는 방식이 아니며 로컬 보관 한도도 바꾸지 않습니다.
 
 ## 변경 시 자동 배포 연결
 

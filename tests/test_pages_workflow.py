@@ -33,8 +33,11 @@ class PagesWorkflowTests(unittest.TestCase):
         self.assertEqual(self.decision(FIRST, SECOND, FIRST), 'changed=false\nsuperseded=true\n')
         self.assertIn('- name: Superseded data request', WORKFLOW.read_text())
 
-    def test_identical_data_dispatch_skips_artifact_and_deployment(self):
-        self.assertEqual(self.decision(FIRST, FIRST, FIRST), 'changed=false\nsuperseded=false\n')
+    def test_cached_identical_public_pointer_does_not_suppress_requested_deployment(self):
+        # Pages can cache FIRST while the actual deployed artifact is SECOND.
+        # Only the local outbox knows whether FIRST was confirmed; this HTTP
+        # response cannot establish the current deployment's identity.
+        self.assertEqual(self.decision(FIRST, FIRST, FIRST), 'changed=true\nsuperseded=false\n')
 
     def test_changed_data_dispatch_and_manual_code_publication_build(self):
         self.assertEqual(self.decision(FIRST, FIRST, SECOND), 'changed=true\nsuperseded=false\n')

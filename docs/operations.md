@@ -51,11 +51,11 @@ python3 -m scripts.local_refresh --config /path/to/worker.toml --status
 
 웹사이트는 공개 자료의 기준 시각인 `menu.source.fetched_at`을 표시합니다. 내용이 같으면 이 값은 유지되며 번역만 게시하거나 Pages를 다시 배포해도 바뀌지 않습니다. 따라서 공개본의 나이만으로 수집기 장애를 판단하거나 48시간 경고를 표시하지 않습니다. 공개 날짜가 모두 과거이거나 선택 날짜가 과거이면 화면은 해당 날짜 안내를 표시합니다. 수집기의 실제 최근 확인은 비공개 `source_check`에서 확인합니다.
 
-1. 웹브라우저 Network에서 Pages의 `data/current.json`과 그 포인터가 가리키는 `data/releases/<ID>/menu.json`을 확인합니다. `source.fetched_at`, `coverage`, 릴리스 ID를 기록하고 원본 식단표의 현재 내용과 대조합니다.
+1. 웹브라우저 Network에서 Pages의 `data/publication.json`을 확인합니다. 한 응답의 `menu.source.fetched_at`, `menu.coverage`, `release_id`를 기록하고 원본 식단표의 현재 내용과 대조합니다. 메뉴와 번역은 이 응답에 함께 들어 있습니다.
 2. 수집 호스트에서 `--status`를 실행합니다. `source_check.source.fetched_at`은 구조·현재 날짜 검사를 통과한 최근 원본 확인 시각입니다. `queue.completed_period`는 완료한 예정 슬롯이고 `last_result.at`는 마지막 실행 결과 기록 시각입니다. `queue.pending`이 있으면 `period`, `phase`, `attempts`, `next_attempt_at`, `last_error`를 확인합니다.
 3. 마지막 실행 시각도 오래되었다면 호스트의 전원·잠자기·로그인 또는 서비스 상태와 자동 호출 로그를 확인합니다. 최근 실행이 실패했다면 `last_result.reason`과 수집 오류를 확인합니다. `waiting`이면 기록한 재시도 시각을 지킵니다. 번역 상태만 실패했다면 수집 완료와 Drive 게시 여부를 별도로 확인합니다.
 4. 익명 다운로드한 Drive `current.json`의 `release_id`와 Pages 값을 비교합니다. 내용이 바뀌지 않았다면 오래된 공개 기준 시각은 정상입니다. 원본 확인에 실패했으면 수집·인증 경로를, 원본을 확인했지만 게시에 실패했으면 Drive 업로드 경로를 조사합니다. Drive와 Pages ID가 다르면 `deployment`와 Actions의 다운로드·검증·배포 결과를 확인합니다. 배포 작업은 별도로 재시도하며 필요하면 [수동 배포](deployment.md#github-pages에-화면-코드-게시하기)를 요청합니다.
-5. Drive와 Pages ID가 같아도 웹브라우저가 이전 자료를 보이면 페이지를 다시 불러오고 Network의 실제 응답을 확인합니다. 번역 보완만으로도 릴리스 ID가 바뀔 수 있으므로 새 ID와 새 원본 수집을 구별합니다.
+5. 배포가 성공했는데 웹브라우저가 이전 자료를 보이면 페이지를 다시 불러오고 Network의 실제 `data/publication.json` 응답과 `Age`·`Cache-Control`을 확인합니다. CDN 캐시가 남아 있으면 이전 게시본의 메뉴·번역을 함께 표시할 수 있습니다. 구버전 화면이 포인터와 릴리스 파일을 따로 요청한다면 새 JavaScript가 적용되었는지도 확인합니다. 번역 보완만으로도 릴리스 ID가 바뀔 수 있으므로 새 ID와 새 원본 수집을 구별합니다.
 
 `--status`는 원격 상태를 확인하지 않습니다. 공개 페이지는 수집 호스트의 비공개 상태를 읽지 않으므로 수집기의 가동 여부를 보여 주지 않습니다. 실제 확인 기록, Drive 게시본, Pages 게시본을 단계별로 대조합니다.
 
@@ -244,7 +244,7 @@ repository = "garlicvread/2026_KIST_EU_accelerating_MENSA_menu_lookup"
 workflow = "update-and-deploy.yml"
 ```
 
-Actions의 `Deploy Pages and menu data`는 요청한 `release_id`가 현재 Drive 묶음과 맞는지 확인하며 같은 Pages 게시본이면 데이터 배포를 생략합니다. Actions의 정기 확인은 없습니다. main push·일반 수동 요청은 코드와 데이터를 함께 배포합니다. 수동 요청은 [실행 명령](deployment.md#github-pages에-화면-코드-게시하기)을 사용합니다. 다운로드·검증·빌드가 실패하면 기존 Pages 배포를 유지합니다. Drive 게시 완료와 Pages 반영 완료는 별도 단계이므로 두 릴리스 ID를 대조합니다.
+Actions의 `Deploy Pages and menu data`는 요청한 `release_id`가 새로 내려받은 Drive 묶음과 맞으면 배포하며, 더 최신 묶음으로 대체된 요청만 데이터 배포를 생략합니다. 내용이 같은 경우의 반복 요청은 수집기의 배포 상태가 억제합니다. 공개 Pages 캐시를 배포 생략의 근거로 사용하지 않으며 Actions의 정기 확인도 없습니다. main push·일반 수동 요청은 코드와 데이터를 함께 배포합니다. 수동 요청은 [실행 명령](deployment.md#github-pages에-화면-코드-게시하기)을 사용합니다. 다운로드·검증·빌드가 실패하면 기존 Pages 배포를 유지합니다. Drive 게시 완료와 Pages 반영 완료는 별도 단계이므로 Drive 묶음과 Pages `data/publication.json`의 릴리스 ID를 대조합니다.
 
 배포 실행은 `build`(검사·Drive 읽기·빌드·업로드)와 그 성공을 기다리는 `deploy`(Pages 게시)로 나뉩니다. `deploy`만 실패했다면 [실패 작업만 재실행하는 절차](deployment.md#github-pages에-화면-코드-게시하기)로 이미 올린 파일을 재사용합니다. 파일이 만료됐으면 새 실행을 시작합니다. 업로드 성공 직후 `No artifacts named "github-pages"`가 발생한 로그를 메뉴·번역 검증 실패로 해석하지 마세요.
 

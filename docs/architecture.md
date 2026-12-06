@@ -72,23 +72,23 @@ managed 시작 과정은 짧은 준비 확인 요청 사이에 프로세스 종�
 
 ## 브라우저의 읽기와 화면 상태
 
-[`main.ts`](../frontend/main.ts)는 [`createDataClient(fetchPort)`](../frontend/data_client.ts)를 사용합니다. `loadManifest`는 같은 사이트의 `data/current.json`을 읽고 64자리 릴리스 ID를 검사합니다. `loadMenu`와 `loadTranslations`는 `data/releases/<ID>/`의 두 JSON을 독립적으로 읽고 검사합니다. 한 로드는 같은 ID를 사용합니다. 브라우저에 Drive 파일 ID·API 키를 전달하지 않습니다.
+[`main.ts`](../frontend/main.ts)는 [`createDataClient(fetchPort)`](../frontend/data_client.ts)를 사용합니다. `loadPublication`은 같은 사이트의 `data/publication.json`을 한 번 요청하여 `schema_version`, `release_id`, `menu`, `translations`를 읽습니다. 클라이언트가 최상위 필드·스키마·64자리 릴리스 ID를 검사하고 컨트롤러가 같은 응답의 메뉴·번역을 각각 검사합니다. 브라우저에 Drive 파일 ID·API 키를 전달하지 않습니다.
 
 브라우저는 메뉴·번역의 SHA256을 다시 계산하지 않습니다. [`contracts.ts`](../frontend/contracts.ts)는 표시 스키마를 검사하고 [`display.ts`](../frontend/display.ts)는 번역과 독일어 원문 이름·구성품 순서가 맞는지 확인합니다. 번역이 실패하거나 원문이 다르면 유효한 독일어 메뉴를 유지합니다. 파일 요청과 JSON 읽기 제한은 15초입니다.
 
-[`controller.ts`](../frontend/controller.ts)는 오래된 로드 결과가 새 메뉴나 번역 상태를 덮어쓰지 못하게 합니다. [`state.ts`](../frontend/state.ts)는 날짜·언어·가격 그룹과 독립된 메뉴/번역 요청 상태를 보관합니다. [`selectors.ts`](../frontend/selectors.ts)의 `visibleMeals`는 같은 날짜에서 ID 이외의 모든 내용이 같은 항목만 한 번 표시하며 원본 발생을 삭제하지 않습니다. 다른 날짜·위치·구성·주의 표시·가격의 메뉴는 유지합니다.
+[`controller.ts`](../frontend/controller.ts)는 오래된 로드 결과가 새 메뉴나 번역 상태를 덮어쓰지 못하게 합니다. [`state.ts`](../frontend/state.ts)는 날짜·언어·가격 그룹과 메뉴/번역 각각의 처리 상태를 보관합니다. [`selectors.ts`](../frontend/selectors.ts)의 `visibleMeals`는 같은 날짜에서 ID 이외의 모든 내용이 같은 항목만 한 번 표시하며 원본 발생을 삭제하지 않습니다. 다른 날짜·위치·구성·주의 표시·가격의 메뉴는 유지합니다.
 
-Pages 교체 직후 이전 릴리스 파일이 404를 반환하면 controller가 포인터를 한 번 다시 읽습니다. 게시본 ID가 바뀌었을 때만 두 요청 상태를 함께 초기화하고 새 ID의 메뉴·번역을 다시 읽습니다. 재시도는 한 번으로 제한하며 같은 ID·일반 통신 오류·번역 형식 오류는 반복 요청하지 않습니다. 이 재시도도 새 로드가 시작되면 화면 상태를 바꾸지 못합니다.
+Pages의 캐시가 이전 묶음을 반환할 수 있지만 한 응답에는 같은 게시본의 메뉴와 번역이 모두 들어 있습니다. 브라우저는 포인터나 릴리스별 파일을 추가로 요청하지 않으므로 배포 교체 때 이전 파일이 삭제되어도 데이터 참조가 끊기지 않습니다. 이 구조는 즉시 최신 응답을 보장하는 것이 아니라 캐시된 응답의 메뉴·번역을 함께 유지합니다. 구버전 JavaScript가 이미 열린 화면은 페이지를 새로 불러와 새 읽기 경로를 적용합니다.
 
 `render.ts`, `cards.ts`, `app.ts`는 일간/주간·열린 상세·초점·보조기기 안내를 관리합니다. 언어·가격·번역 변경은 선택 날짜와 열린 상세를 유지합니다. 날짜·주·보기 변경은 화면에 남은 입력의 초점을 유지하며, 사라지는 주간 하루 보기 버튼의 초점은 날짜 선택창으로 옮깁니다. [화면 렌더링](../frontend/render.ts), [카드](../frontend/cards.ts), [앱](../frontend/app.ts)
 
-오늘의 날짜와 메뉴 선택은 `Europe/Berlin`을 기준으로 계산합니다. 화면은 공개 자료의 기준 시각인 `source.fetched_at`을 표시하고 모든 식단이 지난 날짜인 경우와 지난 날짜를 선택한 경우에는 각각 다른 안내를 표시합니다. 공개본 시각의 경과만으로 수집기 장애를 추정하지 않습니다. 실제 원본 확인 기록은 수집 호스트에서만 조회합니다. 페이지를 새로 읽으면 현재 Pages 포인터의 게시본을 가져옵니다. 구형 `scope:counter` 가격은 읽기 호환성을 유지하되 가격을 확인할 수 없는 항목으로 표시합니다. [날짜·자료 상태 판정](../frontend/selectors.ts), [수집 지연 조사](operations.md#실패-확인과-재시도)
+오늘의 날짜와 메뉴 선택은 `Europe/Berlin`을 기준으로 계산합니다. 화면은 공개 자료의 기준 시각인 `source.fetched_at`을 표시하고 모든 식단이 지난 날짜인 경우와 지난 날짜를 선택한 경우에는 각각 다른 안내를 표시합니다. 공개본 시각의 경과만으로 수집기 장애를 추정하지 않습니다. 실제 원본 확인 기록은 수집 호스트에서만 조회합니다. 페이지를 새로 읽으면 Pages에 `data/publication.json`을 다시 요청합니다. 구형 `scope:counter` 가격은 읽기 호환성을 유지하되 가격을 확인할 수 없는 항목으로 표시합니다. [날짜·자료 상태 판정](../frontend/selectors.ts), [수집 지연 조사](operations.md#실패-확인과-재시도)
 
 ## 화면 빌드와 호환 경로
 
-`build_site.py`는 이미 컴파일된 `main.js`에서 도달하는 정적 모듈을 내용별 해시 경로로 복사합니다. CSS도 내용별 경로를 사용합니다. `--drive-file-id`는 공개 Drive JSON을 최대 16MiB·요청 60초로 읽고 게시 계약·릴리스 해시·용어집 구조를 검사합니다. `--data-dir`는 로컬 메뉴·번역을 읽습니다. 두 모드 모두 DirectoryPublisher 형식의 JSON과 화면을 새 출력 폴더에 만듭니다. 빌더는 `today=None`으로 형식을 검사하므로 공개 자료의 기준 시각·날짜 범위와 수집기의 실제 확인 상태는 별도로 확인합니다. 테스트 예제는 `tests/fixtures/menu-data`에 있습니다. [사이트 빌더](../scripts/build_site.py)
+`build_site.py`는 이미 컴파일된 `main.js`에서 도달하는 정적 모듈을 내용별 해시 경로로 복사합니다. CSS도 내용별 경로를 사용합니다. `--drive-file-id`는 공개 Drive JSON을 최대 16MiB·요청 60초로 읽고 게시 계약·릴리스 해시·용어집 구조를 검사합니다. `--data-dir`는 로컬 메뉴·번역을 읽습니다. 두 모드 모두 검증한 메뉴·번역 묶음 `data/publication.json`과 화면을 새 출력 폴더에 만듭니다. 배포 확인과 구버전 호환을 위해 DirectoryPublisher 형식의 현재 릴리스와 포인터도 포함하며 이전 릴리스를 누적하지 않습니다. 빌더는 `today=None`으로 형식을 검사하므로 공개 자료의 기준 시각·날짜 범위와 수집기의 실제 확인 상태는 별도로 확인합니다. 테스트 예제는 `tests/fixtures/menu-data`에 있습니다. [사이트 빌더](../scripts/build_site.py)
 
-CI는 PR과 main 변경을 검사합니다. Pages 워크플로는 main push·수동 요청으로 실행하며 `MENSA_DRIVE_FILE_ID`에 지정한 공개 데이터를 사용합니다. 수집기의 데이터 요청에는 `release_id`가 포함됩니다. 요청한 릴리스와 Drive의 실제 릴리스를 대조하며 Pages 포인터가 이미 같으면 업로드·배포를 생략합니다. 일반 수동 요청과 코드 push는 코드·데이터를 함께 배포합니다. 정기 확인용 cron과 데이터 Git 커밋·PR은 사용하지 않습니다. 실제 웹페이지 반영은 워크플로 실행과 배포가 완료된 시점에 결정됩니다. 배포용 Actions 첨부파일의 보관 기간은 1일입니다. [CI](../.github/workflows/ci.yml), [Pages 배포](../.github/workflows/update-and-deploy.yml)
+CI는 PR과 main 변경을 검사합니다. Pages 워크플로는 main push·수동 요청으로 실행하며 `MENSA_DRIVE_FILE_ID`에 지정한 공개 데이터를 사용합니다. 수집기의 데이터 요청에는 `release_id`가 포함됩니다. 요청한 릴리스가 새로 내려받은 Drive 묶음과 같으면 배포하고, 더 최신 묶음으로 대체된 요청이면 업로드·배포를 생략합니다. 내용이 같은 경우의 반복 요청은 수집기의 배포 상태가 억제하며 공개 Pages 캐시를 배포 생략의 근거로 사용하지 않습니다. 일반 수동 요청과 코드 push는 코드·데이터를 함께 배포합니다. 정기 확인용 cron과 데이터 Git 커밋·PR은 사용하지 않습니다. 실제 웹페이지 반영은 워크플로 실행과 배포가 완료된 시점에 결정됩니다. 배포용 Actions 첨부파일의 보관 기간은 1일입니다. [CI](../.github/workflows/ci.yml), [Pages 배포](../.github/workflows/update-and-deploy.yml)
 
 DataClient는 배포물 안의 상대 JSON 경로만 사용합니다. 명시적인 `directory`·`github` WorkerConfig와 관련 코드는 기존 설치 호환용으로 남아 있습니다. 기존 Git 게시 큐·`snapshot-journal.json`·복구 참조는 전환 전에 정리 여부를 검토하고 보존합니다. 이 호환 경로는 Drive 설치의 일상 게시나 복구 절차가 아닙니다.
 

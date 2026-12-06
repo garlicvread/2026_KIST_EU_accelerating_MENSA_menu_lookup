@@ -1,6 +1,6 @@
 # 유지보수 시작 안내
 
-이 프로젝트의 Python 수집기(worker)는 수집 호스트에서 식단을 수집하고 메뉴·가격과 사용할 수 있는 번역을 Google Drive의 `current.json`에 게시합니다. GitHub Actions 배포 실행기는 이 공개 JSON을 화면 코드와 함께 GitHub Pages에 배포하고, 웹브라우저는 같은 Pages 사이트에서 화면과 데이터를 읽습니다. 웹 백엔드나 데이터베이스 엔진은 없습니다.
+이 프로젝트의 Python 수집기(worker)는 수집 호스트에서 식단을 수집하고 메뉴·가격과 사용할 수 있는 번역을 Google Drive의 `current.json`에 게시합니다. GitHub Actions 배포 실행기는 이 공개 JSON을 화면 코드와 함께 GitHub Pages에 배포하고, 웹브라우저는 같은 Pages 사이트의 `data/publication.json` 한 응답에서 메뉴와 번역을 읽습니다. 웹 백엔드나 데이터베이스 엔진은 없습니다.
 
 원본 수집은 모델을 실행하지 않습니다. 번역이 없거나 손상된 항목은 독일어 원문으로 표시하며 별도 번역 작업이 보완합니다. 번역 작업의 자원 부족이나 재시도 대기가 다음 메뉴·가격 수집을 막지 않습니다.
 
