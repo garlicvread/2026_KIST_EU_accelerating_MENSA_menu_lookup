@@ -52,10 +52,10 @@ test('unchanged older content shows its source date without claiming the collect
 
 
 // browserHarness는 실제로 컴파일한 화면 구성·메뉴 로딩 조정·JSON 요청 코드를 DOM 테스트 대체물과 함께 실행합니다. 요소 재사용과 입력 초점 유지 동작을 확인하도록 대체물이 요소의 동일성과 초점을 보존합니다.
-async function browserHarness({ snapshot, cache, language = 'ko', storage, translationPromise, clock = () => new Date('2026-09-21T10:00:00Z') } = {}) {
+async function browserHarness({ snapshot, cache, language = 'ko', storage, publicationPromise, clock = () => new Date('2026-09-21T10:00:00Z') } = {}) {
   const html = await readFile(new URL('../site/index.html', import.meta.url), 'utf8');
   const menu = snapshot ?? JSON.parse(await readFile(new URL('./fixtures/menu-data/menu.json', import.meta.url), 'utf8'));
-  const translations = cache ?? JSON.parse(await readFile(new URL('./fixtures/menu-data/translations.json', import.meta.url), 'utf8'));
+  const translations = cache === undefined ? JSON.parse(await readFile(new URL('./fixtures/menu-data/translations.json', import.meta.url), 'utf8')) : cache;
   const document = { nodes: new Map(), actions: [], title: '', activeElement: null };
   class Node {
     constructor(tag = 'div') {
@@ -113,7 +113,8 @@ async function browserHarness({ snapshot, cache, language = 'ko', storage, trans
   const requests = [];
   const client = createDataClient(async path => {
     requests.push(path);
-    return { ok: true, json: async () => path === 'data/current.json' ? { schema_version: 1, release_id: 'a'.repeat(64) } : path.endsWith('/translations.json') ? translationPromise ?? translations : menu };
+    assert.equal(path, 'data/publication.json');
+    return { ok: true, json: async () => publicationPromise ?? { schema_version: 1, release_id: 'a'.repeat(64), menu, translations } };
   });
   const options = { document, client, clock, browserLanguages: [language] };
   if (storage) options.storage = storage;
@@ -136,8 +137,7 @@ test('the browser entrypoint loads Pages JSON without Drive settings or an API k
       document: browser.document, navigator: { languages: ['en'] }, localStorage: { getItem: () => null },
       fetch: async path => {
         paths.push(path);
-        const value = path === 'data/current.json' ? { schema_version: 1, release_id: 'a'.repeat(64) }
-          : path.endsWith('/translations.json') ? fixture.cache : fixture.snapshot;
+        const value = { schema_version: 1, release_id: 'a'.repeat(64), menu: fixture.snapshot, translations: fixture.cache };
         return { ok: true, json: async () => value };
       },
     };
@@ -147,7 +147,7 @@ test('the browser entrypoint loads Pages JSON without Drive settings or an API k
       await import(new URL('../dist/frontend/main.js?pages-data-test', import.meta.url));
       const content = browser.nodes.get('menu-content');
         await until(() => withClass(content, 'meal-title')[0]?.textContent === 'Soup');
-        assert.deepEqual(paths, ['data/current.json', `data/releases/${'a'.repeat(64)}/menu.json`, `data/releases/${'a'.repeat(64)}/translations.json`]);
+        assert.deepEqual(paths, ['data/publication.json']);
     } finally {
       for (const [key, descriptor] of Object.entries(originals)) {
         if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key];
@@ -159,14 +159,13 @@ test('Pages translation failures and mismatched sources retain the German meal i
   for (const failure of ['malformed', 'source-mismatch']) {
     const fixture = ingredientSnapshot();
     if (failure === 'source-mismatch') fixture.cache.entries['b'.repeat(64)].source.name_de = 'Ein anderes Gericht';
-    const translationPromise = Promise.resolve(failure === 'malformed' ? null : fixture.cache);
-    const browser = await browserHarness({ ...fixture, translationPromise, language: 'en' }); await browser.start();
+    const browser = await browserHarness({ ...fixture, cache: failure === 'malformed' ? null : fixture.cache, language: 'en' }); await browser.start();
     assert.equal(browser.app.getState().menu.status, 'ready');
     assert.equal(browser.app.getState().translations.status, failure === 'malformed' ? 'failed' : 'ready');
     assert.equal(browser.nodes.get('menu-content').attributes['aria-busy'], 'false');
     assert.equal(withClass(browser.nodes.get('menu-content'), 'meal-title')[0].textContent, 'Suppe');
     assert.equal(browser.nodes.get('navigation').hidden, false);
-    assert.deepEqual(browser.requests, ['data/current.json', `data/releases/${'a'.repeat(64)}/menu.json`, `data/releases/${'a'.repeat(64)}/translations.json`]);
+    assert.deepEqual(browser.requests, ['data/publication.json']);
   }
 });
 
@@ -332,11 +331,11 @@ test('missing translations retain every German name and warning exactly once wit
 function deferred() { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 async function until(predicate) { for (let turn = 0; turn < 50 && !predicate(); turn++) await Promise.resolve(); assert.ok(predicate(), 'Expected asynchronous app state'); }
 
-test('open focused details survive group language and late cache updates without navigation jumps', async () => {
-  const late = deferred(); const fixture = ingredientSnapshot();
-  const browser = await browserHarness({ ...fixture, language: 'en', translationPromise: late.promise });
+test('open focused details survive group and language updates without navigation jumps', async () => {
+  const fixture = ingredientSnapshot();
+  const browser = await browserHarness({ ...fixture, language: 'en' });
   assert.deepEqual(browser.requests, []);
-  const load = browser.start(); await until(() => browser.app.getState().menu.status === 'ready');
+  await browser.start();
   const content = browser.nodes.get('menu-content'); const article = withClass(content, 'meal-card')[0];
   const details = withClass(article, 'meal-details')[0], summary = details.children[0];
   details.open = true; await details.emit('toggle'); summary.focus(); const actions = browser.document.actions.length;
@@ -345,25 +344,25 @@ test('open focused details survive group language and late cache updates without
   assert.equal(withClass(content, 'meal-card')[0], article); assert.equal(withClass(article, 'meal-details')[0], details);
   assert.equal(details.children[0], summary); assert.equal(details.open, true); assert.equal(browser.document.activeElement, summary);
   assert.match(withClass(article, 'price')[0].textContent, /4[.,]65/); assert.equal(browser.document.actions.length, actions);
-  late.resolve(fixture.cache); await load;
   assert.equal(withClass(article, 'meal-title')[0].textContent, '수프'); assert.equal(details.children[0], summary);
   assert.equal(browser.document.activeElement, summary); assert.equal(details.open, true); assert.equal(browser.document.actions.length, actions);
   const dateButton = withClass(browser.nodes.get('day-strip'), 'day-button')[0]; dateButton.focus();
   group.value = 'guest'; await group.emit('change'); assert.equal(withClass(browser.nodes.get('day-strip'), 'day-button')[0], dateButton);
   assert.equal(browser.document.activeElement, dateButton);
-  const navigationCache = deferred(); const second = await browserHarness({ ...ingredientSnapshot(), translationPromise: navigationCache.promise });
-  const secondLoad = second.start(); await until(() => second.app.getState().menu.status === 'ready');
-  const focusedDate = withClass(second.nodes.get('day-strip'), 'day-button')[0]; focusedDate.focus();
-  navigationCache.resolve(fixture.cache); await secondLoad;
-  assert.equal(withClass(second.nodes.get('day-strip'), 'day-button')[0], focusedDate); assert.equal(second.document.activeElement, focusedDate);
 });
 
-test('failed delayed translations retain immediately usable German menu and a localized note', async () => {
-  const late = deferred(); const browser = await browserHarness({ ...ingredientSnapshot(), translationPromise: late.promise });
-  const load = browser.start(); await until(() => browser.app.getState().menu.status === 'ready');
+test('preferences selected while a publication loads apply to its German fallback', async () => {
+  const late = deferred(), fixture = ingredientSnapshot();
+  const browser = await browserHarness({ ...fixture, language: 'en', publicationPromise: late.promise });
+  const load = browser.start();
+  assert.equal(browser.app.getState().menu.status, 'loading');
+  browser.nodes.get('language').value = 'ko'; await browser.nodes.get('language').emit('change');
+  browser.nodes.get('price-group').value = 'staff'; await browser.nodes.get('price-group').emit('change');
+  late.resolve({ schema_version: 1, release_id: 'a'.repeat(64), menu: fixture.snapshot, translations: null });
+  await load;
   assert.equal(browser.nodes.get('menu-content').attributes['aria-busy'], 'false');
   assert.equal(withClass(browser.nodes.get('menu-content'), 'meal-title')[0].textContent, 'Suppe');
-  late.reject(new Error('translations unavailable')); await load;
+  assert.match(withClass(browser.nodes.get('menu-content'), 'price')[0].textContent, /4[.,]65/);
   assert.equal(browser.nodes.get('translation-note').hidden, false); assert.match(browser.nodes.get('translation-note').textContent, /독일어/);
   assert.equal(browser.nodes.get('navigation').hidden, false);
 });

@@ -3,7 +3,8 @@
 TypeScript 컴파일은 호출자가 먼저 수행해야 하며, 이 빌더는 이미 생성된 JavaScript를
 읽습니다. main.js에서 정적 상대 경로로 도달하는 모듈만 묶어 내용별 경로에 저장하고,
 Drive 모드에서는 빌드 실행기가 공개 JSON을 내려받고, DirectoryPublisher가 두 모드의
-검증된 메뉴·번역 쌍과 current.json을 배포물에 설치합니다. 호출자는 입력과
+검증된 메뉴·번역 쌍과 current.json을 배포물에 설치합니다. 브라우저는 별도의
+publication.json 한 응답에서 같은 게시본의 메뉴·번역을 읽습니다. 호출자는 입력과
 겹치지 않는 새 출력 경로를 선택해야 합니다. 실패 시 이 호출이 생성한 출력 디렉터리를
 정리하지만, 출력 준비 중 생성한 상위 디렉터리는 남을 수 있습니다.
 """
@@ -20,7 +21,7 @@ import urllib.request
 
 from mensa.drive_publication import read_publication
 from mensa.publication import validate_publication
-from mensa.releases import DirectoryPublisher
+from mensa.releases import DirectoryPublisher, _json_bytes
 from scripts.notices import load_glossary
 
 
@@ -243,7 +244,13 @@ def build_site(source: Path, output: Path, *, compiled=ROOT / 'dist/frontend',
         _write_public(output / 'styles.css', styles)
         _write_public(output / 'app.js', f"import './{main_url}';\n".encode('utf-8'))
         _write_public(output / 'favicon.svg', favicon)
-        DirectoryPublisher(output, notice_glossary=notices).publish(menu, cache, today=None)
+        release_id = DirectoryPublisher(output, notice_glossary=notices).publish(menu, cache, today=None)
+        # Pages 캐시가 이전 포인터를 반환해도 삭제된 릴리스 경로에 의존하지 않도록
+        # 브라우저용 메뉴·번역은 한 HTTP 응답으로 제공합니다.
+        _write_public(output / 'data/publication.json', _json_bytes({
+            'schema_version': 1, 'release_id': release_id,
+            'menu': menu, 'translations': cache,
+        }))
         _write_public(output / 'index.html', html.encode('utf-8'))
     except BaseException:
         shutil.rmtree(output)

@@ -3,7 +3,8 @@
 호출자는 worker.lock을 보유하고 검증한 현재 Drive release ID를 전달합니다.
 요청 전에 outbox를 저장하고, 응답 유실 뒤에는 같은 release의 실행을 먼저 찾습니다.
 최신 Drive 대상은 이전 요청을 대체할 수 있습니다. workflow는 요청 ID와 다운로드한
-ID가 다르면 배포하지 않아야 하며, 같은 공개 pointer의 재요청은 성공한 무변경으로 끝냅니다.
+ID가 다르면 배포하지 않아야 합니다. 같은 릴리스의 완료된 요청은 이 outbox에서
+생략하며, 워크플로는 캐시된 공개 pointer를 배포 완료의 근거로 사용하지 않습니다.
 workflow의 "Superseded data request" 단계는 대체된 요청에서만 성공하는 명시적 결과 표식입니다.
 """
 

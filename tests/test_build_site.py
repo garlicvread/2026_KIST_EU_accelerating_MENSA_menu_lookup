@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from mensa.releases import DirectoryPublisher
 from mensa.releases import _json_bytes, _release_id
+from mensa.drive_publication import read_publication
 from mensa.translation_contract import source_for
 from scripts import build_site as builder
 from scripts.menu_source import parse_menu
@@ -86,6 +87,8 @@ class BuildSiteTests(unittest.TestCase):
             builder.build_site(self.source, output, compiled=self.compiled, glossary=self.glossary_path,
                                drive_file_id='fixture-public-file-id')
         self.assertEqual(DirectoryPublisher(output, notice_glossary={}).load_current(), (self.menu, self.cache))
+        self.assertEqual(read_publication((output / 'data/publication.json').read_bytes()), (self.menu, self.cache))
+        self.assertEqual(json.loads((output / 'data/publication.json').read_bytes())['release_id'], envelope['release_id'])
         self.assertNotIn('mensa-drive', (output / 'index.html').read_text())
         self.assertEqual(before, self.source_bytes())
 
@@ -112,6 +115,25 @@ class BuildSiteTests(unittest.TestCase):
         expected = tuple(json.loads((fixture / name).read_text()) for name in ['menu.json', 'translations.json'])
         self.assertEqual(DirectoryPublisher(output, notice_glossary={}).load_current(), expected)
         self.assertNotIn('mensa-drive', (output / 'index.html').read_text())
+
+    def test_cached_bundle_remains_complete_after_a_new_build_removes_old_release_paths(self):
+        first = self.root / 'first'
+        result = self.build(first)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bundle = first / 'data/publication.json'
+        self.assertTrue(bundle.is_file(), 'Browser needs one complete publication response')
+        cached = bundle.read_bytes()
+        old_id = json.loads(cached)['release_id']
+        updated_cache = copy.deepcopy(self.cache)
+        next(iter(updated_cache['entries'].values()))['en']['name'] = 'Another valid translation'
+        (self.source / 'data/translations.json').write_bytes(_json_bytes(updated_cache))
+        second = self.root / 'second'
+        result = self.build(second)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((second / 'data/releases' / old_id).exists())
+        self.assertEqual(read_publication(cached), (self.menu, self.cache))
+        self.assertEqual(read_publication((second / 'data/publication.json').read_bytes()), (self.menu, updated_cache))
+        self.assertEqual(len(list((second / 'data/releases').iterdir())), 1)
 
     def test_invalid_or_ambiguous_drive_configuration_stops_before_output_creation(self):
         for index, file_id in enumerate(['', 'short', '../file', 'file?download=1', 'a' * 201]):
@@ -233,7 +255,7 @@ class BuildSiteTests(unittest.TestCase):
         urls = AssetReferences((output / 'index.html').read_text()).urls
         graph = Path(urls['app.js']).parent
         self.assertEqual(public_files, {'index.html', 'app.js', 'styles.css', 'favicon.svg', urls['styles.css'],
-                                        'data/current.json', f"data/releases/{pointer['release_id']}/menu.json",
+                                        'data/current.json', 'data/publication.json', f"data/releases/{pointer['release_id']}/menu.json",
                                         f"data/releases/{pointer['release_id']}/translations.json"} |
                          {(graph / name).as_posix() for name in ['main.js', 'nested/view.js', 'data.js']})
 

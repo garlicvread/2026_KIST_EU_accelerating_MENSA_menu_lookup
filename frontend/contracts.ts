@@ -46,6 +46,10 @@ export interface TranslationCache {
   readonly notices: Readonly<Record<string, NoticeTranslation>>;
 }
 export interface ReleaseManifest { readonly schema_version: 1; readonly release_id: string }
+export interface PublicationSnapshot extends ReleaseManifest {
+  readonly menu: unknown;
+  readonly translations: unknown;
+}
 
 export function isLanguage(value: unknown): value is Language { return value === 'ko' || value === 'en' || value === 'de'; }
 export function isPriceGroup(value: unknown): value is PriceGroup { return value === 'student' || value === 'staff' || value === 'guest'; }
@@ -226,4 +230,10 @@ export function validateReleaseManifest(input: unknown): ReleaseManifest {
   const item = fields(input, ['schema_version', 'release_id'], 'release manifest');
   if (item.schema_version !== 1) return invalid('release schema');
   return { schema_version: 1, release_id: digest(item.release_id, 'release ID') };
+}
+/** 게시 묶음의 바깥 구조만 검사하여 메뉴와 번역의 개별 오류 처리를 허용합니다. */
+export function validatePublicationSnapshot(input: unknown): PublicationSnapshot {
+  const item = fields(input, ['schema_version', 'release_id', 'menu', 'translations'], 'publication snapshot');
+  const manifest = validateReleaseManifest({ schema_version: item.schema_version, release_id: item.release_id });
+  return { ...manifest, menu: item.menu, translations: item.translations };
 }

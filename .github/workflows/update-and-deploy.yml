@@ -56,19 +56,16 @@ jobs:
         run: python -m scripts.build_site --drive-file-id "$MENSA_DRIVE_FILE_ID"
       - uses: actions/configure-pages@v5
         id: pages
-      - name: Confirm requested release and skip unchanged data publication
+      - name: Confirm requested release and skip superseded publication
         id: publication
         env:
           RELEASE_ID: ${{ inputs.release_id }}
-          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
           python - <<'PYTHON'
           import json
           import os
           from pathlib import Path
           import re
-          import urllib.error
-          import urllib.request
 
           changed = True
           superseded = False
@@ -78,23 +75,16 @@ jobs:
               if re.fullmatch(r'[0-9a-f]{64}', requested) is None:
                   raise SystemExit('Invalid requested release ID')
               superseded = current['release_id'] != requested
-              if superseded:
-                  changed = False
-              else:
-                  request = urllib.request.Request(os.environ['PAGES_BASE_URL'].rstrip('/') + '/data/current.json',
-                                                   headers={'Cache-Control': 'no-cache'})
-                  try:
-                      with urllib.request.urlopen(request, timeout=15) as response:
-                          previous = json.loads(response.read(4096))
-                      changed = previous != current
-                  except (OSError, ValueError):
-                      pass
+              # A public HTTP pointer may be cached from an older deployment.
+              # The collector outbox suppresses unchanged requests; a matching
+              # request here must actually deploy before reporting success.
+              changed = not superseded
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'changed={str(changed).lower()}\n')
               output.write(f'superseded={str(superseded).lower()}\n')
           PYTHON
       # The collector reads this named step through gh run view --json jobs.
-      # A skipped marker means the requested release was deployed or already public.
+      # A skipped marker means this request was not superseded; success requires deployment.
       - name: Superseded data request
         if: steps.publication.outputs.superseded == 'true'
         run: echo 'A newer Drive release superseded this request. The collector will request the current release.'
