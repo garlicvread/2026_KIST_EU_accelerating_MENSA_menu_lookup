@@ -6,6 +6,7 @@ LaunchAgent는 Mensa Refresh 래퍼를 통해 전용 체크아웃에서 scripts.
 """
 
 import argparse
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import plistlib
@@ -66,8 +67,9 @@ def _reuse_wrapper(path):
         os.close(descriptor)
 
 
-def _write_atomic(destination, content, mode, *, replace):
-    """목적지와 같은 디렉터리에 파일을 준비한 뒤 새로 설치하거나 교체합니다."""
+@contextmanager
+def _stage(destination, content, mode):
+    """교체 전까지 목적지와 같은 디렉터리에 완성된 파일을 보관합니다."""
     staging = None
     try:
         with tempfile.NamedTemporaryFile(mode='wb', dir=destination.parent,
@@ -77,14 +79,31 @@ def _write_atomic(destination, content, mode, *, replace):
             stream.flush()
             os.fchmod(stream.fileno(), mode)
             os.fsync(stream.fileno())
-        if replace:
-            os.replace(staging, destination)
-        else:
-            # 검사 후 같은 이름의 파일이 생겼다면 덮어쓰지 않고 실패합니다.
-            os.link(staging, destination, follow_symlinks=False)
+        yield staging
     finally:
         if staging is not None:
             staging.unlink(missing_ok=True)
+
+
+def _publish_files(wrapper, reuse, destination, definition):
+    """plist 교체 실패 시 이번에 만든 래퍼가 그대로 남은 경우에만 삭제합니다."""
+    with _stage(destination, plistlib.dumps(definition), 0o600) as plist:
+        if reuse:
+            os.replace(plist, destination)
+            return
+        with _stage(wrapper, WRAPPER, 0o700) as staged:
+            # 임시 링크를 유지해 이름이 바뀌어도 원래 파일을 식별할 수 있습니다.
+            identity = staged.lstat()
+            os.link(staged, wrapper, follow_symlinks=False)
+            try:
+                os.replace(plist, destination)
+            except OSError:
+                try:
+                    if (staged.read_bytes() == WRAPPER and os.path.samestat(identity, wrapper.lstat())):
+                        wrapper.unlink()
+                except FileNotFoundError:
+                    pass
+                raise
 
 
 def _launchctl(*args, check=True):
@@ -120,10 +139,7 @@ def install(base, load=True):
     destination = Path.home() / 'Library/LaunchAgents' / f'{LABEL}.plist'
     destination.parent.mkdir(parents=True, exist_ok=True)
     (base / 'logs').mkdir(parents=True, exist_ok=True)
-    # 새 plist에서 참조할 실행 파일을 먼저 준비합니다.
-    if not reuse:
-        _write_atomic(wrapper, WRAPPER, 0o700, replace=False)
-    _write_atomic(destination, plistlib.dumps(definition), 0o600, replace=True)
+    _publish_files(wrapper, reuse, destination, definition)
 
     if load:
         # 현재 사용자의 GUI 영역과 이 LABEL만 대상으로 하며 다른 LaunchAgent는 해제하지 않습니다.
