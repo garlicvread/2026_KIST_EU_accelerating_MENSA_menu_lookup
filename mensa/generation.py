@@ -1,4 +1,4 @@
-"""request_translation이 표준 라이브러리 HTTP로 메뉴 원본의 영어·한국어 번역을 요청하고 응답을 검증합니다."""
+"""request_translation이 로컬 MLX 또는 HTTP로 영어·한국어 번역을 요청하고 응답을 검증합니다."""
 
 from datetime import datetime, timezone
 import http.client
@@ -32,6 +32,11 @@ def _validate_config(config):
     if not isinstance(config, dict):
         raise GenerationError("invalid_config")
     provider = config.get("provider", "openai")
+    if provider == "mlx":
+        if (not callable(config.get("generate")) or config.get("url") is not None
+                or config.get("key") or not isinstance(config.get("model"), str) or not config["model"].strip()):
+            raise GenerationError("invalid_config")
+        return provider
     if provider not in ("openai", "ollama"):
         raise GenerationError("invalid_config")
     if (not isinstance(config.get("url"), str) or not isinstance(config.get("model"), str)
@@ -113,6 +118,8 @@ def request_translation(source, config):
     payload = {"model": config["model"], "messages": [
         {"role": "system", "content": instructions},
         {"role": "user", "content": json.dumps(source, ensure_ascii=False)}]}
+    if provider == "mlx":
+        return _validated_content(config["generate"](payload["messages"]), source)
     if provider == "ollama":
         payload.update(stream=False, think=False, format=_translation_schema(source), keep_alive="5m",
                        options={"temperature": 0, "num_ctx": 8192, "num_predict": 4096})
@@ -163,7 +170,10 @@ def request_translation(source, config):
     if len(body) > MAX_RESPONSE_BYTES:
         raise GenerationError("response_too_large")
     outer = _parse_json(body)
-    content = _response_content(outer, provider)
+    return _validated_content(_response_content(outer, provider), source)
+
+
+def _validated_content(content, source):
     result = _parse_json(content)
     try:
         result = _decode_byte_fallback(result)

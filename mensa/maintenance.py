@@ -480,6 +480,13 @@ def _excluded(config):
     if binary is not None:
         binary = _absolute(binary)
         excluded.append(binary.parent if binary.parent.name == 'runtime' else binary)
+    # MLX의 가상 환경과 모델이 기존 전용 디렉터리 안에 있으면 그 안의
+    # 이전 런타임·가중치도 식단 생성 자료에서 제외합니다.
+    if getattr(inference, 'provider', None) == 'mlx':
+        for name, resource in (('models', models), ('runtime', binary)):
+            root = _absolute(config.paths.state_dir) / name
+            if resource is not None and root in resource.parents and not root.is_symlink():
+                excluded.append(root)
     aliases = {'checkout': _absolute(config.paths.checkout_dir)}
     if models is not None:
         aliases['models'] = _absolute(models)

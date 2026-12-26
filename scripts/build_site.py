@@ -141,6 +141,19 @@ def _replace_reference(html, name, replacement):
     return html
 
 
+def _with_analytics(html, token):
+    """공개 사이트 토큰이 있을 때만 본문 끝에 Cloudflare Web Analytics를 추가합니다."""
+    if token is None or (isinstance(token, str) and not token.strip()):
+        return html
+    if not isinstance(token, str) or not re.fullmatch(r'[0-9A-Fa-f]{32}', token):
+        raise ValueError('Invalid Cloudflare analytics token (expected 32 hexadecimal characters)')
+    if html.count('</body>') != 1:
+        raise ValueError('Expected one closing body tag for analytics')
+    config = json.dumps({'token': token})
+    beacon = f"""  <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{config}'></script>"""
+    return html.replace('</body>', f'{beacon}\n</body>')
+
+
 def _download_drive(file_id):
     """빌드 실행기가 API 키 없이 공개 묶음을 읽고 16MiB 제한과 게시 계약을 검사합니다."""
     url = f'https://drive.usercontent.google.com/download?id={file_id}&export=download&authuser=0&confirm=t'
@@ -181,7 +194,7 @@ def _write_public(path, payload):
 
 def build_site(source: Path, output: Path, *, compiled=ROOT / 'dist/frontend',
                glossary=ROOT / 'data/notice-translations.json', data_dir=None,
-               drive_file_id=None, calendar=None) -> None:
+               drive_file_id=None, calendar=None, analytics_token=None) -> None:
     """입력 사이트·컴파일 결과·용어집에서 새 output 디렉터리를 만들며 반환값은 없습니다.
 
     drive_file_id를 지정하면 빌드 실행기가 공개 Drive 묶음을 내려받습니다. 로컬 모드에서는
@@ -216,6 +229,7 @@ def build_site(source: Path, output: Path, *, compiled=ROOT / 'dist/frontend',
     source, compiled, output = (path.resolve() for path in (source, compiled, output))
 
     html = _public_input(source, Path('index.html')).decode('utf-8')
+    html = _with_analytics(html, analytics_token)
     styles = _public_input(source, Path('styles.css'))
     favicon = _public_input(source, Path('favicon.svg'))
     if drive_file_id is None:
@@ -281,6 +295,7 @@ def main() -> None:
     parser.add_argument('--compiled', type=Path, default=ROOT / 'dist/frontend')
     parser.add_argument('--glossary', type=Path, default=ROOT / 'data/notice-translations.json')
     parser.add_argument('--with-calendar', action='store_true', help='Include Saarland holidays and official Mensa notices')
+    parser.add_argument('--analytics-token', help='Public Cloudflare Web Analytics site token (blank disables tracking)')
     data_source = parser.add_mutually_exclusive_group()
     data_source.add_argument('--drive-file-id', help='Download this public Drive current.json and include validated data in Pages')
     data_source.add_argument('--data-dir', type=Path, help='Explicit local menu.json and translations.json directory')
@@ -290,7 +305,8 @@ def main() -> None:
         if calendar and calendar['source'] != 'ok':
             print('Warning: unable to verify the Mensa closure notices')
         build_site(args.source, args.output, compiled=args.compiled, glossary=args.glossary,
-                   data_dir=args.data_dir, drive_file_id=args.drive_file_id, calendar=calendar)
+                   data_dir=args.data_dir, drive_file_id=args.drive_file_id, calendar=calendar,
+                   analytics_token=args.analytics_token)
     except (OSError, ValueError) as error:
         parser.exit(1, f'Site build failed: {error}\n')
     print(f'Built Pages at {args.output}')

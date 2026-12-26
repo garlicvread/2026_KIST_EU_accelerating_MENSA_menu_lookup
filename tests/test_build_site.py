@@ -25,12 +25,15 @@ class AssetReferences(HTMLParser):
     def __init__(self, html):
         super().__init__()
         self.urls = {}
+        self.beacons = []
         self.feed(html)
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == 'script' and attrs.get('type') == 'module':
             self.urls['app.js'] = attrs.get('src')
+        elif tag == 'script' and 'data-cf-beacon' in attrs:
+            self.beacons.append(attrs)
         elif tag == 'link' and attrs.get('rel') == 'stylesheet':
             self.urls['styles.css'] = attrs.get('href')
 
@@ -75,6 +78,40 @@ class BuildSiteTests(unittest.TestCase):
 
     def source_bytes(self):
         return {path.relative_to(self.source): path.read_bytes() for path in self.source.rglob('*') if path.is_file()}
+
+    def test_analytics_token_adds_one_deferred_beacon_to_the_pages_template(self):
+        token = '0123456789aBcDeF' * 2
+        output = self.root / 'analytics'
+        result = self.build(output, source=builder.ROOT / 'site',
+                            extra=['--data-dir', str(self.source / 'data'), '--analytics-token', token])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        html = (output / 'index.html').read_text()
+        self.assertEqual(html.count('static.cloudflareinsights.com'), 1)
+        beacon, = AssetReferences(html.split('</body>')[0]).beacons
+        self.assertEqual(beacon['src'], 'https://static.cloudflareinsights.com/beacon.min.js')
+        self.assertIn('defer', beacon)
+        self.assertEqual(json.loads(beacon['data-cf-beacon']), {'token': token})
+        self.assertEqual(read_publication((output / 'data/publication.json').read_bytes()), (self.menu, self.cache))
+
+    def test_omitted_or_blank_analytics_token_leaves_the_page_without_tracking(self):
+        for index, extra in enumerate([[], ['--analytics-token', ''], ['--analytics-token', '  ']]):
+            with self.subTest(extra=extra):
+                output = self.root / f'no-analytics-{index}'
+                result = self.build(output, source=builder.ROOT / 'site',
+                                    extra=['--data-dir', str(self.source / 'data'), *extra])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                html = (output / 'index.html').read_text()
+                self.assertNotIn('cloudflareinsights.com', html)
+                self.assertNotIn('data-cf-beacon', html)
+
+    def test_invalid_analytics_token_stops_before_output_creation(self):
+        for index, token in enumerate(['a' * 31, 'b' * 33, 'g' * 32, "'></script><script>"]):
+            with self.subTest(token=token):
+                output = self.root / f'bad-analytics-{index}'
+                result = self.build(output, extra=['--analytics-token', token])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('analytics token', result.stderr)
+                self.assertFalse(output.exists())
 
     def test_calendar_is_safe_inline_json_separate_from_the_menu_publication(self):
         source = self.source / 'index.html'

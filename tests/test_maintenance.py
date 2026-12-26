@@ -364,6 +364,20 @@ else:
         with self.assertRaises(ValueError):
             maintenance.ensure_capacity(self.config, additional_bytes=-1)
 
+    def test_mlx_preserves_legacy_runtime_and_weights_without_excluding_state(self):
+        (self.state / 'models/glimmer').mkdir(parents=True)
+        (self.state / 'models/old-weights').write_bytes(b'x' * 1000)
+        (self.state / 'runtime/mlx/bin').mkdir(parents=True)
+        (self.state / 'runtime/old-library').symlink_to('old-runtime')
+        (self.state / 'translation-checkpoint.json').write_bytes(b'cache')
+        self.config.inference.provider = 'mlx'
+        self.config.inference.binary = self.state / 'runtime/mlx/bin/python'
+        self.config.inference.models_dir = self.state / 'models/glimmer'
+        self.assertEqual(maintenance.generated_bytes(self.config), 5)
+        self.config.inference.binary = self.root / 'external/bin/python'
+        with self.assertRaisesRegex(ValueError, 'symlink'):
+            maintenance.generated_bytes(self.config)
+
     def test_binary_directly_in_state_does_not_exempt_generated_files(self):
         self.config.inference.binary = self.state / 'ollama'
         self.config.inference.binary.write_bytes(b'executable')

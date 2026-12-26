@@ -22,7 +22,7 @@ def _validate_settings(settings, key):
                for value in (settings.mode, settings.provider, settings.model, settings.revision)):
         raise GenerationError('invalid_config')
     if settings.mode == 'managed':
-        valid = (settings.provider == 'ollama' and settings.url is None
+        valid = (settings.provider in ('ollama', 'mlx') and settings.url is None
                  and all(isinstance(path, Path) and path.is_absolute()
                          for path in (settings.binary, settings.models_dir, settings.log_dir)))
     elif settings.mode == 'external':
@@ -38,8 +38,12 @@ def _validate_settings(settings, key):
 def _runtime_config(value, identity, key):
     if (not isinstance(value, Mapping)
             or any(value.get(name) != expected for name, expected in identity.items())
-            or not isinstance(value.get('url'), str) or not value['url'].strip()
             or value.get('key') != key):
+        raise GenerationError('invalid_config')
+    if identity['provider'] == 'mlx':
+        if value.get('url') is not None or not callable(value.get('generate')):
+            raise GenerationError('invalid_config')
+    elif not isinstance(value.get('url'), str) or not value['url'].strip():
         raise GenerationError('invalid_config')
     return copy.deepcopy(dict(value))
 

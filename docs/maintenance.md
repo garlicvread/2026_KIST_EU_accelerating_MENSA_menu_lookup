@@ -92,8 +92,8 @@ DrivePublisher는 목적지 폴더·안정된 파일 ID·기존 내용·중복 �
 | 일반 재시도 | `mensa/queue.py`가 15 → 30 → 60 → 120 → 240 → 360분을 적용하고 이후 360분으로 제한합니다. |
 | 모델 오류 | `errors.py`·`translation_work.py`가 network/timeout/408·429·5xx를 재시도하고 유효한 Retry-After를 반영합니다. 잘못된 개별 응답은 보완 재시도하며 인증·설정 중지는 운영자가 해제합니다. |
 | HTML | `scripts/menu_source.py`가 최대 3회, 요청 20초, 최대 5,000,000바이트로 제한합니다. |
-| 관리 모델 | 시작 중 프로세스 종료·CPU·로그 활동을 관찰합니다. 기본 무활동 120초와 즉시 재시작 1회는 TOML로 조정합니다. 활동 중인 시작에는 총 경과 제한을 두지 않습니다. 종료 정리는 TERM 10초 후 필요 시 KILL 5초를 기다립니다. |
-| 생성 요청 | `mensa/generation.py`의 제한은 Ollama 180초, OpenAI-compatible 90초, 최대 100,000바이트입니다. |
+| 관리 모델 | Ollama는 시작 중 프로세스 종료·CPU·로그 활동을 관찰합니다. MLX는 시작 응답을 기다립니다. 기본값은 Ollama 무활동 120초, MLX 시작 대기 120초, 재시작 1회입니다. 종료 정리는 TERM 10초 후 필요 시 KILL 5초를 기다립니다. |
+| 생성 요청 | `mensa/generation.py`의 제한은 Ollama·MLX 180초, OpenAI-compatible 90초, 최대 100,000바이트입니다. |
 | Ollama | thinking/stream 꺼짐, temperature 0, num_ctx 8192, num_predict 4096, keep_alive 5m |
 | 번역 정책 | 새 요청 menu-v4, 재사용 menu-v3/menu-v4, semantic-names-v1·semantic-components-v1 |
 | 브라우저 | `frontend/main.ts`가 fetch와 JSON 읽기를 합쳐 15초로 제한합니다. |
