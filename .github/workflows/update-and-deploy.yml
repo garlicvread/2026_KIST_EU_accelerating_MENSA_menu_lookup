@@ -59,9 +59,11 @@ jobs:
         env:
           MENSA_DRIVE_FILE_ID: ${{ vars.MENSA_DRIVE_FILE_ID }}
           MENSA_CLOUDFLARE_ANALYTICS_TOKEN: ${{ vars.MENSA_CLOUDFLARE_ANALYTICS_TOKEN }}
+          MENSA_PAGE_VIEWS: ${{ vars.MENSA_PAGE_VIEWS }}
         run: >-
           python -m scripts.build_site --with-calendar --drive-file-id "$MENSA_DRIVE_FILE_ID"
           --analytics-token="$MENSA_CLOUDFLARE_ANALYTICS_TOKEN"
+          --page-views="$MENSA_PAGE_VIEWS"
       - uses: actions/configure-pages@v5
         id: pages
       - name: Confirm requested release and skip superseded publication

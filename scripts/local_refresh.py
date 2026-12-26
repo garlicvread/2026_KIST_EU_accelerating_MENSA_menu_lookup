@@ -20,6 +20,7 @@ import time
 import urllib.request
 
 from mensa.jobs import JobRunner, record_result
+from mensa.page_views import refresh as refresh_page_views
 from mensa.errors import GenerationError
 from mensa.git_repository import SnapshotRepository
 from mensa.github_publication import GitHubPublication
@@ -632,6 +633,10 @@ def main(argv=None):
         else:
             work = ConfiguredRefreshJob(config)
         result = process_queue(directory, datetime.now(timezone.utc), resources, work)
+        if result['status'] != 'busy' and config.publication.mode == 'drive':
+            views = refresh_page_views(config, datetime.now(timezone.utc))
+            if views is not None:
+                result = {**result, 'page_views': views}
     finally:
         signal.signal(signal.SIGTERM, previous)
     print(json.dumps(result, ensure_ascii=False))

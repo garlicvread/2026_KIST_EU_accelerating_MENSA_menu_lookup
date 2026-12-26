@@ -814,6 +814,14 @@ h2 {
   font-size: 11px
 }
 
+#page-views {
+  margin: 5px 0 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.7;
+  text-wrap: balance;
+}
+
 .source-link {
   display: inline-flex;
   align-items: center;
