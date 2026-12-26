@@ -195,7 +195,43 @@ class InstallLocalWorkerTests(unittest.TestCase):
                 self.installer.install(self.base)
         run.assert_not_called()
         self.assertEqual(self.plist_path.read_bytes(), b'old plist')
+        self.assertFalse(self.wrapper.exists())
         self.assertEqual(list(self.plist_path.parent.iterdir()), [self.plist_path])
+
+    def test_failed_plist_write_keeps_reused_edited_and_replaced_launchers(self):
+        for kind in ('reused', 'edited', 'replaced'):
+            with self.subTest(kind=kind):
+                self.wrapper.unlink(missing_ok=True)
+                if kind == 'reused':
+                    self.wrapper.write_bytes(KNOWN_WRAPPER)
+                    self.wrapper.chmod(0o700)
+
+                def reject(source, destination):
+                    self.assertEqual(Path(destination), self.plist_path)
+                    if kind == 'edited':
+                        self.wrapper.write_bytes(b'user changes')
+                    elif kind == 'replaced':
+                        self.wrapper.rename(self.base / 'first-copy')
+                        self.wrapper.write_bytes(KNOWN_WRAPPER)
+                    raise OSError('disk failure')
+
+                with patch.object(self.installer.os, 'replace', side_effect=reject), \
+                        self.assertRaisesRegex(OSError, 'disk failure'):
+                    self.installer.install(self.base, load=False)
+                expected = b'user changes' if kind == 'edited' else KNOWN_WRAPPER
+                self.assertEqual(self.wrapper.read_bytes(), expected)
+
+    def test_reinstall_keeps_interpreter_with_spaces_and_shell_characters(self):
+        python = self.home / "한 글 'python' $(ignored)"
+        python.symlink_to(sys.executable)
+        with patch.object(sys, 'executable', str(python)):
+            for _ in range(2):
+                self.installer.install(self.base, load=False)
+        args = plistlib.loads(self.plist_path.read_bytes())['ProgramArguments']
+        self.assertEqual(args[:2], [str(self.wrapper), str(python)])
+        probe = 'import json, os, sys; print(json.dumps([os.getpid(), *sys.argv[1:]]))'
+        with subprocess.Popen([*args[:2], '-c', probe, *args[2:]], stdout=subprocess.PIPE) as process:
+            self.assertEqual(json.loads(process.communicate(timeout=10)[0]), [process.pid, *args[2:]])
 
     def test_first_install_bootstraps_only_its_user_agent(self):
         calls = []
