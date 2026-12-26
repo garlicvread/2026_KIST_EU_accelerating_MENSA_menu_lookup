@@ -10,6 +10,11 @@ from scripts import menu_source as collector
 
 
 PRICES = "<p><strong>Preise:</strong> S: 3,50 | M: 4,65 | G: 5,35</p>"
+NO_MENU = """<div>
+    <span id="allergene-description">Allergene und Zusatzstoffe</span>
+    <p>Für die nächsten 2 Wochen liegen keine Daten vor.</p>
+    <div id="feedback-modal"></div>
+</div>"""
 
 
 def meal(name="Vegan: Ägyptisches Kushari", date="21.09.2026", category="Wahlessen", prices=PRICES):
@@ -39,6 +44,29 @@ class MenuSourceTests(unittest.TestCase):
 
     def first(self, menu):
         return menu["days"][0]["meals"][0]
+
+    def test_missing_or_partial_menu_is_not_a_no_data_notice(self):
+        for html in (
+            "<div></div>", NO_MENU.replace("keine Daten", "keine Angaben"),
+            NO_MENU.replace("allergene-description", "elsewhere"),
+            NO_MENU.replace("</p>", ""), NO_MENU.removesuffix("</div>"),
+            NO_MENU + "<a id='tab-day-0'></a>", NO_MENU + "<li id='day-0'></li>",
+            NO_MENU + "<a aria-controls='day-0'></a>",
+            NO_MENU + "<div class='counter'></div>", NO_MENU + meal(),
+            NO_MENU + "<a data-date='21.09.2026'></a>",
+        ):
+            with self.subTest(html=html), self.assertRaisesRegex(ValueError, "Missing day tab/panel"):
+                self.parse(html)
+
+    def test_explicit_notice_rejects_partial_day_controls_in_the_widget(self):
+        for partial in (
+            "<a role='tab'>21.09.2026</a>", "<ul role='tablist'></ul>",
+            "<li role='tabpanel'></li>", "<ul aria-label='Speiseplan-Tage'></ul>",
+            "<a aria-controls=' day-0'></a>", "<li aria-labelledby='other tab-day-0'></li>",
+        ):
+            html = NO_MENU.replace("</p>", "</p>" + partial)
+            with self.subTest(partial=partial), self.assertRaisesRegex(ValueError, "Missing day tab/panel"):
+                self.parse(html)
 
     def test_decimal_comma_prices_have_exact_integer_cents_and_provenance(self):
         result = self.parse()

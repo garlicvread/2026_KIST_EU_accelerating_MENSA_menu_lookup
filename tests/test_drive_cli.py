@@ -13,9 +13,33 @@ from unittest.mock import Mock, patch
 from scripts import local_refresh as worker
 from mensa.config import PublicationSettings
 import test_directory_refresh as directory_fixture
+from test_menu_source import NO_MENU
 
 
 class DriveCliTests(unittest.TestCase):
+    def test_drive_cli_skips_explicit_no_data_but_fails_on_partial_menu(self):
+        for html, status in ((NO_MENU, 'no_data'), (NO_MENU + '<li id="day-1"></li>', 'failed')):
+            with self.subTest(status=status), directory_fixture.DirectoryRefreshTests().fixture() as f:
+                config = replace(f.config, publication=PublicationSettings(
+                    'drive', None, None, 'fixture:', 'folder_1234567890', 'snapshot_1234567890'))
+                output = io.StringIO()
+                with patch.object(worker, 'load_worker_config', return_value=config), \
+                        patch.object(worker, 'fetch_html', return_value=html), \
+                        patch('mensa.drive_publication.DrivePublisher') as drive, redirect_stdout(output):
+                    drive.return_value.load_current.return_value = None
+                    try:
+                        worker.main(['--config', str(f.checkout.parent/'worker.toml')])
+                        code = 0
+                    except SystemExit as exc:
+                        code = exc.code
+                result = json.loads(output.getvalue())
+                self.assertEqual((result['status'], code), (status, int(status == 'failed')))
+                drive.return_value.publish.assert_not_called()
+                self.assertFalse((f.state/'source-check.json').exists())
+                if status == 'failed':
+                    self.assertIn('Missing day tab/panel coverage', result['reason'])
+                    self.assertEqual(worker.load_state(f.queue)['pending']['attempts'], 1)
+
     def test_missing_base_config_refuses_git_fallback(self):
         with TemporaryDirectory() as folder, patch.object(worker, 'RefreshJob') as legacy:
             with self.assertRaisesRegex(ValueError, 'worker.toml'):

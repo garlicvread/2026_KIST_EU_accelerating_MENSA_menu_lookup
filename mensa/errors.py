@@ -1,4 +1,4 @@
-"""GenerationError가 안전한 생성 실패 정보를 제공하고 parse_retry_after가 HTTP 재시도 지연 헤더를 해석합니다."""
+"""수집기의 메뉴 부재 안내와 번역 생성 오류를 구분하고 HTTP 재시도 지연 헤더를 해석합니다."""
 
 from datetime import datetime
 from email.utils import parsedate_to_datetime
@@ -25,6 +25,10 @@ _MESSAGES = {
 }
 _RETRYABLE = frozenset({"http_retryable", "timeout", "network", "model_startup_stalled",
                         "model_process_exited", "model_health_unavailable"})
+
+
+class NoMenuData(ValueError):
+    """원본이 식단을 제공하지 않는다고 명시하여 게시할 메뉴가 없습니다."""
 
 
 class GenerationError(ValueError):

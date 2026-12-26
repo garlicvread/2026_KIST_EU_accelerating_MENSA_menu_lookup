@@ -6,7 +6,7 @@ JobRunner는 상태 디렉터리의 유형·비공개 권한과 기존 상태 �
 파일 교체까지 유지됩니다.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import copy
 import inspect
 import json
@@ -16,9 +16,10 @@ import stat
 import tempfile
 import time
 
-from mensa.errors import GenerationError
+from mensa.errors import GenerationError, NoMenuData
 from mensa.queue import (load_state, save_state, reconcile, failed, completed,
                          exclusive_lock, BusyError)
+from mensa.schedule import REFRESH_MINUTES
 
 
 def record_result(directory, result, now):
@@ -130,7 +131,10 @@ class JobRunner:
                 if not prepared:
                     state = reconcile(state, now)
                 save_state(path, state)
-                result = self._collect(path, state, now, lambda: now + timedelta(seconds=clock() - started))
+                result = self._collect(path, state, now, lambda: now + timedelta(seconds=clock() - started),
+                                       prepared=prepared)
+                if result['status'] == 'no_data':
+                    return finish(result)
                 def deploy():
                     if self._deployment_work is not None:
                         try:
@@ -157,7 +161,7 @@ class JobRunner:
         except BusyError:
             return {'status': 'busy', 'reason': 'Another refresh worker holds the queue lock'}
 
-    def _collect(self, path, state, now, failed_at):
+    def _collect(self, path, state, now, failed_at, *, prepared):
         pending = state['pending']
         if not pending:
             return {'status': 'idle', 'completed_period': state['completed_period']}
@@ -175,6 +179,18 @@ class JobRunner:
         try:
             self._work(state)
         except Exception as error:
+            # 분리 수집 작업만 빈 슬롯을 마칩니다. Git 공개·교체 저널은 기존 복구 절차를 따릅니다.
+            if (isinstance(error, NoMenuData) and not self._source_needs_model_resources
+                    and pending['phase'] == 'collect'):
+                state = load_state(path)
+                if prepared:
+                    # 만료되거나 원격과 달라진 준비본은 새 식단으로 대체할 때까지 보존합니다.
+                    retry = now.astimezone(timezone.utc) + timedelta(minutes=REFRESH_MINUTES)
+                    state['pending']['next_attempt_at'] = retry.isoformat().replace('+00:00', 'Z')
+                else:
+                    state = completed(state)
+                save_state(path, state)
+                return {'status': 'no_data', 'period': pending['period']}
             typed = isinstance(error, GenerationError)
             state = failed(load_state(path), error if typed else str(error)[:500], failed_at())
             save_state(path, state)
