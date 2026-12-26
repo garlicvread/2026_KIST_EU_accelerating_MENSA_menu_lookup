@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 
 LABEL = 'io.github.garlicvread.mensa-refresh'
+KNOWN_WRAPPER = b'#!/bin/sh\n# Mensa Refresh (scripts.install_local_worker)\nexec "$@"\n'
 
 
 class InstallLocalWorkerTests(unittest.TestCase):
@@ -22,6 +23,7 @@ class InstallLocalWorkerTests(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         self.home = Path(self.folder.name).resolve()
         self.base = self.home / 'Library/Application Support/Mensa'
+        self.wrapper = self.base / 'Mensa Refresh'
         self.worker = self.base / 'checkout/scripts/local_refresh.py'
         self.worker.parent.mkdir(parents=True)
         self.worker.write_text('# worker fixture\n', encoding='utf-8')
@@ -36,19 +38,40 @@ class InstallLocalWorkerTests(unittest.TestCase):
         python.parent.mkdir(parents=True)
         python.symlink_to(sys.executable)
         result = self.installer.generate_plist(self.base, python)
-        self.assertEqual(result['ProgramArguments'][0], str(python))
+        self.assertEqual(result['ProgramArguments'][:2], [str(self.wrapper), str(python)])
         self.assertEqual(result['EnvironmentVariables']['PATH'].split(':')[0], str(python.parent))
+        self.assertFalse(self.wrapper.exists())
 
-    def test_write_only_atomically_replaces_plist_without_launchctl(self):
+    def test_installed_wrapper_executes_worker_with_original_arguments_and_environment(self):
+        self.worker.with_name('__init__.py').touch()
+        self.worker.write_text(
+            'import json, os, sys\n'
+            'print(json.dumps([os.getpid(), sys.argv[1:], os.environ["PATH"]]))\n'
+            'sys.exit(23)\n', encoding='utf-8')
+        self.installer.install(self.base, load=False)
+        data = plistlib.loads(self.plist_path.read_bytes())
+        self.assertEqual(data['ProgramArguments'][0], str(self.wrapper))
+        self.assertEqual(self.wrapper.stat().st_mode & 0o777, 0o700)
+        with subprocess.Popen(data['ProgramArguments'], cwd=data['WorkingDirectory'],
+                              env=data['EnvironmentVariables'], stdout=subprocess.PIPE,
+                              text=True) as process:
+            stdout, _ = process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 23)
+        self.assertEqual(json.loads(stdout), [
+            process.pid, ['--base', str(self.base)], data['EnvironmentVariables']['PATH']])
+
+    def test_write_only_installs_wrapper_before_replacing_plist_without_launchctl(self):
         self.plist_path.parent.mkdir(parents=True)
         self.plist_path.write_bytes(b'old plist')
         replace = os.replace
 
         def checked_replace(source, destination):
             self.assertEqual(self.plist_path.read_bytes(), b'old plist')
-            self.assertEqual(Path(source).parent, self.plist_path.parent)
-            self.assertEqual(Path(destination), self.plist_path)
-            self.assertEqual(plistlib.loads(Path(source).read_bytes())['Label'], LABEL)
+            self.assertEqual(Path(source).parent, Path(destination).parent)
+            if Path(destination) == self.plist_path:
+                self.assertEqual(self.wrapper.read_bytes(), KNOWN_WRAPPER)
+                self.assertEqual(self.wrapper.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(plistlib.loads(Path(source).read_bytes())['Label'], LABEL)
             replace(source, destination)
 
         with patch.object(self.installer.os, 'replace', side_effect=checked_replace), \
@@ -60,7 +83,8 @@ class InstallLocalWorkerTests(unittest.TestCase):
         data = plistlib.loads(self.plist_path.read_bytes())
         self.assertEqual(data['Label'], LABEL)
         self.assertEqual(data['ProgramArguments'], [
-            str(Path(sys.executable).absolute()), '-m', 'scripts.local_refresh', '--base', str(self.base)])
+            str(self.wrapper), str(Path(sys.executable).absolute()), '-m', 'scripts.local_refresh',
+            '--base', str(self.base)])
         self.assertEqual(data['WorkingDirectory'], str(self.base / 'checkout'))
         self.assertTrue(data['RunAtLoad'])
         self.assertEqual(data['StartInterval'], 900)
@@ -101,11 +125,71 @@ class InstallLocalWorkerTests(unittest.TestCase):
         run.assert_not_called()
         self.assertFalse(self.plist_path.parent.exists())
         self.assertFalse((self.base / 'logs').exists())
+        self.assertFalse(self.wrapper.exists())
 
-    def test_failed_atomic_write_retains_old_plist_and_removes_staging_file(self):
+    def test_foreign_or_linked_wrapper_stops_install_before_any_writes(self):
+        target = self.home / 'other'
+        target.write_bytes(KNOWN_WRAPPER)
+        target.chmod(0o644)
+        for kind in ('modified', 'symlink', 'dangling', 'hardlink', 'directory'):
+            with self.subTest(kind=kind):
+                base = self.home / kind
+                worker = base / 'checkout/scripts/local_refresh.py'
+                worker.parent.mkdir(parents=True)
+                worker.touch()
+                base.chmod(0o755)
+                wrapper = base / 'Mensa Refresh'
+                if kind == 'modified':
+                    wrapper.write_bytes(KNOWN_WRAPPER + b'# local edit\n')
+                elif kind == 'symlink':
+                    wrapper.symlink_to(target)
+                elif kind == 'dangling':
+                    wrapper.symlink_to(self.home / 'absent')
+                elif kind == 'hardlink':
+                    wrapper.hardlink_to(target)
+                else:
+                    wrapper.mkdir()
+                original = wrapper.lstat()
+                with patch.object(self.installer.subprocess, 'run') as run, \
+                        patch.object(Path, 'home', return_value=base):
+                    with self.assertRaisesRegex((ValueError, OSError), 'Mensa Refresh'):
+                        self.installer.install(base)
+                run.assert_not_called()
+                self.assertEqual(wrapper.lstat().st_ino, original.st_ino)
+                self.assertEqual(wrapper.lstat().st_mode, original.st_mode)
+                self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+                self.assertEqual(base.stat().st_mode & 0o777, 0o755)
+                self.assertEqual(set(base.iterdir()), {wrapper, base / 'checkout'})
+
+    def test_concurrent_wrapper_creation_retains_old_files_and_skips_launchctl(self):
         self.plist_path.parent.mkdir(parents=True)
         self.plist_path.write_bytes(b'old plist')
-        with patch.object(self.installer.os, 'replace', side_effect=OSError('disk failure')), \
+        link = os.link
+
+        def concurrent_creation(source, destination, **kwargs):
+            self.wrapper.write_bytes(b'local wrapper')
+            link(source, destination, **kwargs)
+
+        with patch.object(self.installer.os, 'link', side_effect=concurrent_creation), \
+                patch.object(self.installer.subprocess, 'run') as run:
+            with self.assertRaises(FileExistsError):
+                self.installer.install(self.base)
+        run.assert_not_called()
+        self.assertEqual(self.wrapper.read_bytes(), b'local wrapper')
+        self.assertEqual(set(self.base.iterdir()), {self.wrapper, self.base / 'checkout', self.base / 'logs'})
+        self.assertEqual(self.plist_path.read_bytes(), b'old plist')
+
+    def test_failed_plist_write_retains_old_plist_and_removes_staging_file(self):
+        self.plist_path.parent.mkdir(parents=True)
+        self.plist_path.write_bytes(b'old plist')
+        replace = os.replace
+
+        def fail_plist(source, destination):
+            if Path(destination) == self.plist_path:
+                raise OSError('disk failure')
+            replace(source, destination)
+
+        with patch.object(self.installer.os, 'replace', side_effect=fail_plist), \
                 patch.object(self.installer.subprocess, 'run') as run:
             with self.assertRaisesRegex(OSError, 'disk failure'):
                 self.installer.install(self.base)
@@ -117,6 +201,7 @@ class InstallLocalWorkerTests(unittest.TestCase):
         calls = []
 
         def launchctl(args, **kwargs):
+            self.assertTrue(os.access(self.wrapper, os.X_OK))
             calls.append(args)
             return subprocess.CompletedProcess(args, 1 if args[1] == 'print' else 0, '', '')
 
@@ -130,8 +215,12 @@ class InstallLocalWorkerTests(unittest.TestCase):
 
     def test_reinstall_unloads_only_existing_label_before_bootstrap(self):
         calls = []
+        self.wrapper.write_bytes(KNOWN_WRAPPER)
+        self.wrapper.chmod(0o644)
 
         def launchctl(args, **kwargs):
+            self.assertEqual(self.wrapper.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(self.wrapper.read_bytes(), KNOWN_WRAPPER)
             calls.append(args)
             return subprocess.CompletedProcess(args, 0, '', '')
 
@@ -175,6 +264,7 @@ class InstallLocalWorkerTests(unittest.TestCase):
             self.assertEqual(self.installer.main(['--write-only']), 0)
         run.assert_not_called()
         self.assertTrue(self.plist_path.is_file())
+        self.assertTrue(self.wrapper.is_file())
         self.assertIn('not loaded', output.getvalue())
 
 
