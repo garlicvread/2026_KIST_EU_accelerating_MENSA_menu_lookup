@@ -82,13 +82,13 @@ Pages의 캐시가 이전 묶음을 반환할 수 있지만 한 응답에는 같
 
 `render.ts`, `cards.ts`, `app.ts`는 일간/주간·열린 상세·초점·보조기기 안내를 관리합니다. 언어·가격·번역 변경은 선택 날짜와 열린 상세를 유지합니다. 날짜·주·보기 변경은 화면에 남은 입력의 초점을 유지하며, 사라지는 주간 하루 보기 버튼의 초점은 날짜 선택창으로 옮깁니다. [화면 렌더링](../frontend/render.ts), [카드](../frontend/cards.ts), [앱](../frontend/app.ts)
 
-오늘의 날짜와 메뉴 선택은 `Europe/Berlin`을 기준으로 계산합니다. 화면은 공개 자료의 기준 시각인 `source.fetched_at`을 표시하고 모든 식단이 지난 날짜인 경우와 지난 날짜를 선택한 경우에는 각각 다른 안내를 표시합니다. 공개본 시각의 경과만으로 수집기 장애를 추정하지 않습니다. 실제 원본 확인 기록은 수집 호스트에서만 조회합니다. 페이지를 새로 읽으면 Pages에 `data/publication.json`을 다시 요청합니다. 구형 `scope:counter` 가격은 읽기 호환성을 유지하되 가격을 확인할 수 없는 항목으로 표시합니다. [날짜·자료 상태 판정](../frontend/selectors.ts), [수집 지연 조사](operations.md#실패-확인과-재시도)
+오늘의 날짜와 메뉴 선택은 `Europe/Berlin`을 기준으로 계산합니다. 화면은 평일 다섯 날짜를 표시하며 오늘이 주말이면 다음 월요일을 선택합니다. 실제 메뉴가 있는 화면에서는 공개 자료의 기준 시각인 `source.fetched_at`을 표시하고 모든 식단이 지난 날짜인 경우와 지난 날짜를 선택한 경우에는 각각 다른 안내를 표시합니다. 공개본 시각의 경과만으로 수집기 장애를 추정하지 않습니다. 실제 원본 확인 기록은 수집 호스트에서만 조회합니다. 페이지를 새로 읽으면 Pages에 `data/publication.json`을 다시 요청합니다. 구형 `scope:counter` 가격은 읽기 호환성을 유지하되 가격을 확인할 수 없는 항목으로 표시합니다. [날짜·자료 상태 판정](../frontend/selectors.ts), [수집 지연 조사](operations.md#실패-확인과-재시도)
 
 ## 화면 빌드와 호환 경로
 
 `build_site.py`는 이미 컴파일된 `main.js`에서 도달하는 정적 모듈을 내용별 해시 경로로 복사합니다. CSS도 내용별 경로를 사용합니다. `--drive-file-id`는 공개 Drive JSON을 최대 16MiB·요청 60초로 읽고 게시 계약·릴리스 해시·용어집 구조를 검사합니다. `--data-dir`는 로컬 메뉴·번역을 읽습니다. 두 모드 모두 검증한 메뉴·번역 묶음 `data/publication.json`과 화면을 새 출력 폴더에 만듭니다. 배포 확인과 구버전 호환을 위해 DirectoryPublisher 형식의 현재 릴리스와 포인터도 포함하며 이전 릴리스를 누적하지 않습니다. 빌더는 `today=None`으로 형식을 검사하므로 공개 자료의 기준 시각·날짜 범위와 수집기의 실제 확인 상태는 별도로 확인합니다. 테스트 예제는 `tests/fixtures/menu-data`에 있습니다. [사이트 빌더](../scripts/build_site.py)
 
-CI는 PR과 main 변경을 검사합니다. Pages 워크플로는 main push·수동 요청으로 실행하며 `MENSA_DRIVE_FILE_ID`에 지정한 공개 데이터를 사용합니다. 수집기의 데이터 요청에는 `release_id`가 포함됩니다. 요청한 릴리스가 새로 내려받은 Drive 묶음과 같으면 배포하고, 더 최신 묶음으로 대체된 요청이면 업로드·배포를 생략합니다. 내용이 같은 경우의 반복 요청은 수집기의 배포 상태가 억제하며 공개 Pages 캐시를 배포 생략의 근거로 사용하지 않습니다. 일반 수동 요청과 코드 push는 코드·데이터를 함께 배포합니다. 정기 확인용 cron과 데이터 Git 커밋·PR은 사용하지 않습니다. 실제 웹페이지 반영은 워크플로 실행과 배포가 완료된 시점에 결정됩니다. 배포용 Actions 첨부파일의 보관 기간은 1일입니다. [CI](../.github/workflows/ci.yml), [Pages 배포](../.github/workflows/update-and-deploy.yml)
+CI는 PR과 main 변경을 검사합니다. Pages 워크플로는 main push·수동 요청·매일 달력 갱신 일정으로 실행하며 `MENSA_DRIVE_FILE_ID`에 지정한 공개 데이터를 사용합니다. 수집기의 데이터 요청에는 `release_id`가 포함됩니다. 요청한 릴리스가 새로 내려받은 Drive 묶음과 같으면 배포하고, 더 최신 묶음으로 대체된 요청이면 업로드·배포를 생략합니다. 내용이 같은 경우의 반복 요청은 수집기의 배포 상태가 억제하며 공개 Pages 캐시를 배포 생략의 근거로 사용하지 않습니다. 일반 수동 요청과 코드 push는 코드·데이터를 함께 배포합니다. 식단 데이터 Git 커밋·PR은 사용하지 않습니다. 실제 웹페이지 반영은 워크플로 실행과 배포가 완료된 시점에 결정됩니다. 배포용 Actions 첨부파일의 보관 기간은 1일입니다. [CI](../.github/workflows/ci.yml), [Pages 배포](../.github/workflows/update-and-deploy.yml)
 
 DataClient는 배포물 안의 상대 JSON 경로만 사용합니다. 명시적인 `directory`·`github` WorkerConfig와 관련 코드는 기존 설치 호환용으로 남아 있습니다. 기존 Git 게시 큐·`snapshot-journal.json`·복구 참조는 전환 전에 정리 여부를 검토하고 보존합니다. 이 호환 경로는 Drive 설치의 일상 게시나 복구 절차가 아닙니다.
 

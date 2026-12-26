@@ -2,8 +2,9 @@ import type { Language, MenuDay } from './contracts.js';
 import type { AppEvent, AppState } from './state.js';
 import { BRAND_NAME, copyFor, isCopyKey, LOCALES } from './copy.js';
 import { createCards } from './cards.js';
+import { dayInfo, readCalendar } from './calendar.js';
 import { element, required, setText, sourceLink, syncChildren } from './dom.js';
-import { berlinToday, groupWeeks, menuFreshness, selectedWeek, visibleMeals } from './selectors.js';
+import { berlinToday, groupWeeks, menuFreshness, mondayOf, selectedWeek, visibleMeals } from './selectors.js';
 
 export function dateLabel(date: string, language: Language, options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' }): string {
   return new Intl.DateTimeFormat(LOCALES[language], { ...options, timeZone: 'Europe/Berlin' }).format(new Date(`${date}T12:00:00Z`));
@@ -20,16 +21,34 @@ export function createRenderer(options: { document: Document; clock: () => Date;
   const document = options.document;
   const cards = createCards(document, options.details);
   const daily = element(document, 'div', 'meal-grid'), weekly = element(document, 'div', 'weekly-grid');
-  const empty = element(document, 'p', 'empty-state');
+  const calendar = readCalendar(document);
+  const dailyNotice = element(document, 'div');
   const loading = element(document, 'div', 'loading-state'); loading.setAttribute('role', 'status');
   const loadingText = element(document, 'p'); const dot = element(document, 'span', 'loading-dot'); dot.setAttribute('aria-hidden', 'true'); syncChildren(loading, [dot, loadingText]);
   const error = element(document, 'div', 'error-state'); error.setAttribute('role', 'alert');
   const errorTitle = element(document, 'h2'), errorBody = element(document, 'p');
   const retry = element(document, 'button', 'retry-button'); retry.setAttribute('type', 'button'); retry.addEventListener('click', () => options.retry());
   const errorSource = sourceLink(document, ''); syncChildren(error, [errorTitle, errorBody, retry, errorSource]);
-  const dates = new Map<string, { button: HTMLButtonElement; weekday: HTMLSpanElement; number: HTMLSpanElement; today: HTMLSpanElement }>();
+  const dates = new Map<string, { button: HTMLButtonElement; weekday: HTMLSpanElement; number: HTMLSpanElement; today: HTMLSpanElement; badge: HTMLSpanElement }>();
   const dateOptions = new Map<string, HTMLOptionElement>();
-  const sections = new Map<string, { section: HTMLElement; header: HTMLDivElement; heading: HTMLHeadingElement; button: HTMLButtonElement; label: HTMLSpanElement; status: HTMLSpanElement; meals: HTMLDivElement; empty: HTMLParagraphElement }>();
+  const sections = new Map<string, { section: HTMLElement; header: HTMLDivElement; heading: HTMLHeadingElement; button: HTMLButtonElement; label: HTMLSpanElement; status: HTMLSpanElement; meals: HTMLDivElement; notice: HTMLDivElement }>();
+
+  function describe(day: MenuDay, language: Language, format: Intl.DateTimeFormatOptions): string {
+    const info = dayInfo(calendar, day, language);
+    return [dateLabel(day.date, language, format), info.title, info.kind === 'holiday' && info.closure].filter(Boolean).join(' · ');
+  }
+  function renderMeals(day: MenuDay, state: AppState, container: HTMLDivElement, notice: HTMLDivElement, level: 'h3' | 'h4'): void {
+    const info = dayInfo(calendar, day, state.language);
+    const children: HTMLElement[] = [];
+    if (info.title) {
+      notice.className = `day-notice day-notice-${info.kind}`;
+      const title = element(document, level, '', info.title);
+      syncChildren(notice, info.detail ? [title, element(document, 'p', '', info.detail)] : [title]);
+      children.push(notice);
+    }
+    if (info.serving) children.push(...visibleMeals(day).map(meal => cards.render(meal, state, level)));
+    syncChildren(container, children);
+  }
 
   function applyLanguage(state: AppState): void {
     const copy = copyFor(state.language); document.documentElement.lang = state.language; document.title = `${BRAND_NAME} ${copy.brandSubtitle} · Saarbrücken`;
@@ -40,6 +59,7 @@ export function createRenderer(options: { document: Document; clock: () => Date;
     for (const node of document.querySelectorAll('[data-view]')) node.setAttribute('aria-pressed', String(node.getAttribute('data-view') === state.view));
   }
   function hideNavigation(): void {
+    required(document, 'calendar-note', 'div').hidden = true;
     required(document, 'navigation', 'section').hidden = true; required(document, 'menu-toolbar', 'div').hidden = true;
     required(document, 'freshness-note', 'div').hidden = true; required(document, 'translation-note', 'div').hidden = true;
   }
@@ -49,10 +69,10 @@ export function createRenderer(options: { document: Document; clock: () => Date;
   }
   function navigation(state: AppState, today: string): void {
     if (state.menu.status !== 'ready') return;
-    const menu = state.menu.value, copy = copyFor(state.language); const weekList = groupWeeks(menu.days), week = selectedWeek(menu, state.selectedDate);
-    if (!week) throw new Error('Missing selected published week');
+    const copy = copyFor(state.language); const weekList = groupWeeks(state.days), week = selectedWeek(state, state.selectedDate);
+    if (!week) throw new Error('Missing selected week');
     const index = weekList.findIndex(item => item.key === week.key);
-    const currentMonday = groupWeeks([{ date: today, meals: [] }])[0]?.key;
+    const currentMonday = mondayOf(today);
     const nextMonday = new Date(`${currentMonday}T12:00:00Z`); nextMonday.setUTCDate(nextMonday.getUTCDate() + 7);
     setText(required(document, 'week-label', 'p'), week.key === currentMonday ? copy.thisWeek : week.key === nextMonday.toISOString().slice(0, 10) ? copy.nextWeekLabel : copy.publishedWeek);
     setText(required(document, 'week-range', 'p'), rangeLabel(week.days, state.language));
@@ -63,22 +83,29 @@ export function createRenderer(options: { document: Document; clock: () => Date;
       if (!entry) {
         const button = element(document, 'button', 'day-button'); button.setAttribute('type', 'button'); button.setAttribute('data-date', day.date);
         button.addEventListener('click', () => options.navigate({ type: 'date', date: day.date }));
-        entry = { button, weekday: element(document, 'span', 'weekday'), number: element(document, 'span', 'day-number'), today: element(document, 'span', 'today-dot') };
+        entry = { button, weekday: element(document, 'span', 'weekday'), number: element(document, 'span', 'day-number'), today: element(document, 'span', 'today-dot'), badge: element(document, 'span', 'day-badge') };
         entry.today.setAttribute('aria-hidden', 'true'); dates.set(day.date, entry);
       }
       setText(entry.weekday, dateLabel(day.date, state.language, { weekday: 'short' })); setText(entry.number, String(Number(day.date.slice(-2))));
-      entry.button.setAttribute('aria-pressed', String(day.date === state.selectedDate)); entry.button.setAttribute('aria-label', dateLabel(day.date, state.language, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }));
-      syncChildren(entry.button, day.date === today ? [entry.weekday, entry.number, entry.today] : [entry.weekday, entry.number]); return entry.button;
+      const info = dayInfo(calendar, day, state.language);
+      setText(entry.badge, info.badge);
+      entry.button.setAttribute('data-kind', info.badge ? info.kind : 'menu');
+      entry.button.setAttribute('aria-pressed', String(day.date === state.selectedDate));
+      entry.button.setAttribute('aria-label', describe(day, state.language, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }));
+      const children = [entry.weekday, entry.number];
+      if (info.badge) children.push(entry.badge);
+      if (day.date === today) children.push(entry.today);
+      syncChildren(entry.button, children); return entry.button;
     });
     syncChildren(strip, buttons);
     const picker = required(document, 'date-picker', 'select');
-    syncChildren(picker, menu.days.map(day => {
+    syncChildren(picker, state.days.map(day => {
       let option = dateOptions.get(day.date); if (!option) { option = element(document, 'option'); option.value = day.date; dateOptions.set(day.date, option); }
-      setText(option, dateLabel(day.date, state.language, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })); return option;
+      setText(option, describe(day, state.language, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })); return option;
     })); picker.value = state.selectedDate ?? '';
-    const published = new Set(menu.days.map(day => day.date));
-    for (const key of dates.keys()) if (!published.has(key)) dates.delete(key);
-    for (const key of dateOptions.keys()) if (!published.has(key)) dateOptions.delete(key);
+    const available = new Set(state.days.map(day => day.date));
+    for (const key of dates.keys()) if (!available.has(key)) dates.delete(key);
+    for (const key of dateOptions.keys()) if (!available.has(key)) dateOptions.delete(key);
   }
   function weekSection(day: MenuDay, state: AppState, today: string): HTMLElement {
     let entry = sections.get(day.date);
@@ -87,19 +114,21 @@ export function createRenderer(options: { document: Document; clock: () => Date;
       const button = element(document, 'button', 'week-day-button'); button.setAttribute('type', 'button'); button.setAttribute('data-date', day.date);
       button.addEventListener('click', () => options.navigate({ type: 'date', date: day.date }));
       const label = element(document, 'span'), arrow = element(document, 'span', '', '↗'); arrow.setAttribute('aria-hidden', 'true'); syncChildren(button, [label, arrow]); syncChildren(heading, [button]);
-      entry = { section, header, heading, button, label, status: element(document, 'span', 'week-day-status'), meals: element(document, 'div', 'week-meals'), empty: element(document, 'p', 'empty-state') };
+      entry = { section, header, heading, button, label, status: element(document, 'span', 'week-day-status'), meals: element(document, 'div', 'week-meals'), notice: element(document, 'div') };
       syncChildren(section, [header, entry.meals]); sections.set(day.date, entry);
     }
     const copy = copyFor(state.language); setText(entry.label, dateLabel(day.date, state.language, { weekday: 'long', month: 'short', day: 'numeric' }));
-    entry.button.setAttribute('aria-label', `${dateLabel(day.date, state.language, { weekday: 'long', month: 'long', day: 'numeric' })} · ${copy.openDay}`);
-    setText(entry.status, day.date < today ? copy.pastMenu : copy.today); syncChildren(entry.header, day.date <= today ? [entry.heading, entry.status] : [entry.heading]);
-    const meals = visibleMeals(day);
-    setText(entry.empty, copy.empty); syncChildren(entry.meals, meals.length ? meals.map(meal => cards.render(meal, state, 'h4')) : [entry.empty]); return entry.section;
+    entry.button.setAttribute('aria-label', `${describe(day, state.language, { weekday: 'long', month: 'long', day: 'numeric' })} · ${copy.openDay}`);
+    const showStatus = day.date === today || (day.date < today && dayInfo(calendar, day, state.language).serving);
+    setText(entry.status, day.date < today ? copy.pastMenu : copy.today); syncChildren(entry.header, showStatus ? [entry.heading, entry.status] : [entry.heading]);
+    renderMeals(day, state, entry.meals, entry.notice, 'h4'); return entry.section;
   }
   function announcement(state: AppState, prefix = ''): void {
     if (state.menu.status !== 'ready' || state.selectedDate === null) return;
-    const week = selectedWeek(state.menu.value, state.selectedDate); const copy = copyFor(state.language);
-    const selected = state.view === 'week' && week ? rangeLabel(week.days, state.language) : dateLabel(state.selectedDate, state.language, { weekday: 'long', month: 'short', day: 'numeric' });
+    const week = selectedWeek(state, state.selectedDate); const copy = copyFor(state.language);
+    const day = week?.days.find(item => item.date === state.selectedDate);
+    if (!week || !day) return;
+    const selected = state.view === 'week' ? rangeLabel(week.days, state.language) : describe(day, state.language, { weekday: 'long', month: 'short', day: 'numeric' });
     setText(required(document, 'live-status', 'p'), `${prefix ? prefix + ' ' : ''}${selected}. ${copy[state.group]}.`);
   }
   function render(state: AppState): boolean {
@@ -115,17 +144,20 @@ export function createRenderer(options: { document: Document; clock: () => Date;
         hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
       }).format(new Date(menu.source.fetched_at));
       setText(snapshotTime, `${copy.snapshotSource}: ${sourceTime}`);
-      const heading = required(document, 'menu-heading', 'h2'), day = menu.days.find(item => item.date === state.selectedDate), week = selectedWeek(menu, state.selectedDate);
-      if (!day || !week) throw new Error('Missing selected published menu');
+      const heading = required(document, 'menu-heading', 'h2'), day = state.days.find(item => item.date === state.selectedDate), week = selectedWeek(state, state.selectedDate);
+      if (!day || !week) throw new Error('Missing selected day');
       navigation(state, today); required(document, 'navigation', 'section').hidden = false; required(document, 'menu-toolbar', 'div').hidden = false;
       setText(heading, state.view === 'week' ? copy.weekTitle : dateLabel(day.date, state.language, { weekday: 'long', month: 'short', day: 'numeric' }));
       const fresh = menuFreshness(menu, { selectedDate: state.selectedDate, view: state.view, today }); const note = required(document, 'freshness-note', 'div');
-      note.hidden = !(fresh.expired || fresh.past); setText(note, fresh.expired ? copy.expiredNotice : fresh.past ? copy.pastNotice : '');
-      const translationNote = required(document, 'translation-note', 'div'); translationNote.hidden = state.translations.status !== 'failed' || state.language === 'de'; setText(translationNote, copy.translationsFailed);
-      cards.prune(menu); setText(empty, copy.empty);
-      if (state.view === 'day') { const meals = visibleMeals(day); syncChildren(daily, meals.length ? meals.map(meal => cards.render(meal, state, 'h3')) : [empty]); syncChildren(content, [daily]); }
+      const hasMeals = (state.view === 'week' ? week.days : [day]).some(item => dayInfo(calendar, item, state.language).serving);
+      note.hidden = !hasMeals || !(fresh.expired || fresh.past); setText(note, fresh.expired ? copy.expiredNotice : fresh.past ? copy.pastNotice : '');
+      const calendarNote = required(document, 'calendar-note', 'div');
+      calendarNote.hidden = calendar.source === 'ok'; setText(calendarNote, copy.calendarUnavailable);
+      const translationNote = required(document, 'translation-note', 'div'); translationNote.hidden = !hasMeals || state.translations.status !== 'failed' || state.language === 'de'; setText(translationNote, copy.translationsFailed);
+      cards.prune(menu);
+      if (state.view === 'day') { renderMeals(day, state, daily, dailyNotice, 'h3'); syncChildren(content, [daily]); }
       else { syncChildren(weekly, week.days.map(item => weekSection(item, state, today))); syncChildren(content, [weekly]); }
-      for (const key of sections.keys()) if (!menu.days.some(item => item.date === key)) sections.delete(key);
+      for (const key of sections.keys()) if (!state.days.some(item => item.date === key)) sections.delete(key);
       content.setAttribute('aria-busy', 'false'); announcement(state); return true;
     } catch { renderError(state); return false; }
   }

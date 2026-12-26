@@ -16,6 +16,14 @@ FIRST, SECOND = 'a' * 64, 'b' * 64
 
 
 class PagesWorkflowTests(unittest.TestCase):
+    def test_refreshes_calendar_even_when_there_is_no_new_drive_release(self):
+        workflow = WORKFLOW.read_text()
+        self.assertIn('  schedule:', workflow)
+        self.assertIn('- cron:', workflow)
+        self.assertIn('pip install -r requirements-pages.txt', workflow)
+        self.assertIn('python -m scripts.build_site --with-calendar --drive-file-id', workflow)
+        self.assertEqual(self.decision('', FIRST, FIRST), 'changed=true\nsuperseded=false\n')
+
     def decision(self, requested, current, published):
         script = textwrap.dedent(re.search(r"python - <<'PYTHON'\n(.*?)\n          PYTHON", WORKFLOW.read_text(), re.S).group(1))
         with TemporaryDirectory() as folder:

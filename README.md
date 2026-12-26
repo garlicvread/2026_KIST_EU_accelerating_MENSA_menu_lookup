@@ -4,13 +4,15 @@ Saarbrücken 멘자의 독일어 식단을 한국어·영어·독일어로 보�
 
 [공개 식단](https://garlicvread.github.io/2026_KIST_EU_accelerating_MENSA_menu_lookup/) · [원본 식단](https://www.stw-saarland.de/gastro/mensa-saarbruecken/)
 
+하루 보기와 한 주 보기 모두 월요일부터 금요일까지 다섯 날짜를 보여 드립니다. 주말에는 다음 월요일이 열립니다. [공휴일과 멘자 휴무](docs/operations.md#공휴일과-멘자-휴무)가 겹치면 둘 다 표시합니다. 식단이 비어 있고 휴무 공지가 없는 날은 미공개로 표시합니다.
+
 ## 식단과 화면을 게시하는 방식
 
 수집 호스트의 Python 수집기(worker)가 원본 식단을 수집하고 검증한 메뉴·가격과 사용할 수 있는 번역을 Google Drive의 `current.json`에 게시합니다. GitHub Actions 배포 실행기는 이 묶음을 내려받아 검증하고 화면 코드와 함께 GitHub Pages에 배포합니다. 웹브라우저는 같은 Pages 주소의 `data/publication.json` 한 응답에서 메뉴와 번역을 읽습니다. 캐시에 이전 응답이 남아도 그 게시본의 메뉴·번역을 함께 표시합니다. 웹 백엔드나 데이터베이스 엔진은 없습니다.
 
 원본 수집은 모델을 실행하지 않습니다. 번역이 없거나 손상된 항목도 새 메뉴·가격과 함께 게시하며, 화면에는 독일어 원문을 표시합니다. 별도 번역 작업이 필요한 항목을 보완하므로 모델 자원 부족이나 번역 재시도 대기가 다음 수집을 막지 않습니다.
 
-일상적인 식단 갱신은 데이터 커밋·PR을 만들지 않습니다. 수집기는 15분마다 원본을 확인할 기회를 갖고, 메뉴·가격·주의 표시·번역 등 공개 내용이 달라졌을 때 Drive에 게시합니다. 수집 시각이나 원본 HTML 해시만 바뀌면 기존 공개본을 유지합니다. 수집기는 별도 배포 상태에 새 게시본을 기록하고 GitHub Actions에 Pages 배포를 요청합니다. Actions의 정기 확인은 사용하지 않으며 `main` 코드 변경과 수동 요청도 배포를 실행합니다. 실제 반영은 수집 호스트와 네트워크, Actions 실행 상태에 달려 있습니다. 실제 식단 JSON은 배포물에 포함하며, 저장소의 테스트에는 `tests/fixtures/menu-data`의 고정 예제를 사용합니다.
+일상적인 식단 갱신은 데이터 커밋·PR을 만들지 않습니다. 수집기는 15분마다 원본을 확인할 기회를 갖고, 메뉴·가격·주의 표시·번역 등 공개 내용이 달라졌을 때 Drive에 게시합니다. 수집 시각이나 원본 HTML 해시만 바뀌면 기존 공개본을 유지합니다. 수집기는 별도 배포 상태에 새 게시본을 기록하고 GitHub Actions에 Pages 배포를 요청합니다. Actions는 `main` 코드 변경과 수동 요청 외에 휴무 공지를 갱신할 때도 매일 한 번 배포를 실행합니다. 실제 반영은 수집 호스트와 네트워크, Actions 실행 상태에 달려 있습니다. 실제 식단 JSON은 배포물에 포함하며, 저장소의 테스트에는 `tests/fixtures/menu-data`의 고정 예제를 사용합니다.
 
 Drive 게시에는 연결한 계정의 저장 공간과 다운로드 한도가 적용됩니다. 현재 구조는 Drive·GitHub Actions·GitHub Pages를 사용하며 추가 유료 서비스의 도입을 요구하지 않습니다. 프로그램이 저장 공간을 자동으로 구매하지는 않습니다.
 
@@ -43,10 +45,11 @@ npm run build -- --data-dir tests/fixtures/menu-data --output .tmp/build-example
 python3 -m http.server 8000 --bind 127.0.0.1 --directory .tmp/build-example
 ```
 
-실제 게시 데이터를 확인하려면 공개 `current.json`의 Drive 파일 ID를 지정합니다.
+실제 게시 데이터와 휴무 달력을 확인하려면 Python 가상 환경에서 빌드 의존성을 설치하고 공개 `current.json`의 Drive 파일 ID를 지정합니다.
 
 ```sh
-npm run build -- --drive-file-id FILE_ID --output .tmp/build-drive
+python3 -m pip install -r requirements-pages.txt
+npm run build -- --with-calendar --drive-file-id FILE_ID --output .tmp/build-drive
 ```
 
 `FILE_ID`를 해당 설치의 값으로 바꿔 주세요. 빌드를 실행하는 컴퓨터가 공개 Drive JSON을 내려받아 게시 형식·원문 연결·해시와 검토 사전의 구조를 검사하고 메뉴·번역을 결과물에 포함합니다. 이 공개 읽기에는 API 키나 Drive 인증 설정이 필요하지 않습니다. `--drive-file-id`와 `--data-dir`는 함께 사용할 수 없습니다. 생성한 출력 폴더를 웹서버에 연결해 주세요. Python 빌더를 직접 실행할 때는 먼저 `npm run compile`을 실행합니다.

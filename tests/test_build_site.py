@@ -76,6 +76,18 @@ class BuildSiteTests(unittest.TestCase):
     def source_bytes(self):
         return {path.relative_to(self.source): path.read_bytes() for path in self.source.rglob('*') if path.is_file()}
 
+    def test_calendar_is_safe_inline_json_separate_from_the_menu_publication(self):
+        source = self.source / 'index.html'
+        source.write_text('<head>' + source.read_text() + '</head>')
+        calendar = {'source': 'ok', 'days': {'2027-01-01': {'holiday': {'de': '</script><b>Test &</b>'}}}}
+        output = self.root / 'calendar'
+        builder.build_site(self.source, output, compiled=self.compiled, glossary=self.glossary_path, calendar=calendar)
+        html = (output / 'index.html').read_text()
+        payload = html.split('id="service-calendar">')[1].split('</script>')[0]
+        self.assertNotIn('<b>', html)
+        self.assertEqual(json.loads(payload), calendar)
+        self.assertEqual(read_publication((output / 'data/publication.json').read_bytes()), (self.menu, self.cache))
+
     def test_drive_download_becomes_same_origin_data_without_a_browser_api_key(self):
         envelope = {'schema_version': 1, 'release_id': _release_id(_json_bytes(self.menu), _json_bytes(self.cache)),
                     'menu': self.menu, 'translations': self.cache}

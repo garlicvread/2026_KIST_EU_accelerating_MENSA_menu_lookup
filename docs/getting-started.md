@@ -44,9 +44,9 @@ python3 -m scripts.update_menu --validate-only --data-dir tests/fixtures/menu-da
 npm run build -- --data-dir tests/fixtures/menu-data --output .tmp/build-example
 ```
 
-출력 경로는 아직 없는 폴더로 바꿔 사용합니다. 로컬 웹서버는 생성된 출력 폴더를 제공합니다. 실제 게시 데이터를 확인할 때는 해당 설치의 공개 파일 ID를 넣어 `npm run build -- --drive-file-id FILE_ID --output .tmp/build-drive`를 실행합니다. 테스트의 고정 날짜를 최신 운영 식단으로 해석하지 않습니다.
+출력 경로는 아직 없는 폴더로 바꿔 사용합니다. 로컬 웹서버는 생성된 출력 폴더를 제공합니다. 실제 게시 데이터와 휴무 달력을 확인할 때는 [빌드 준비](deployment.md#코드-배포-준비)에 따라 가상 환경에 의존성을 설치한 뒤 공개 파일 ID를 넣어 `npm run build -- --with-calendar --drive-file-id FILE_ID --output .tmp/build-drive`를 실행합니다. 테스트의 고정 날짜를 최신 운영 식단으로 해석하지 않습니다.
 
-문서만 바꾸면 사실·명령·링크를 검토합니다. 문서 확인을 위해 모델 실행이나 식단 수집을 새로 할 필요는 없습니다. 수집기는 매시 00·15·30·45분의 원본 확인을 처리하되 내용이 같으면 공개본을 유지합니다. Drive 내용이 바뀌면 별도 배포 작업이 Actions에 요청하여 Pages에 반영합니다. 데이터 커밋·PR과 Actions 정기 확인은 사용하지 않으며 `main` push·수동 실행도 지원합니다. 빌드와 웹브라우저의 공개 데이터 읽기에는 API 키가 필요하지 않습니다.
+문서만 바꾸면 사실·명령·링크를 검토합니다. 문서 확인을 위해 모델 실행이나 식단 수집을 새로 할 필요는 없습니다. 수집기는 매시 00·15·30·45분의 원본 확인을 처리하되 내용이 같으면 공개본을 유지합니다. Drive 내용이 바뀌면 별도 배포 작업이 Actions에 요청하여 Pages에 반영합니다. 식단 데이터 커밋·PR은 만들지 않습니다. `main` push와 수동 실행 외에 매일 한 번 휴무 공지를 갱신합니다. 빌드와 웹브라우저의 공개 데이터 읽기에는 API 키가 필요하지 않습니다.
 
 ## 실패한 작업을 이어갈 때
 

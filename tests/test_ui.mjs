@@ -52,7 +52,7 @@ test('unchanged older content shows its source date without claiming the collect
 
 
 // browserHarness는 실제로 컴파일한 화면 구성·메뉴 로딩 조정·JSON 요청 코드를 DOM 테스트 대체물과 함께 실행합니다. 요소 재사용과 입력 초점 유지 동작을 확인하도록 대체물이 요소의 동일성과 초점을 보존합니다.
-async function browserHarness({ snapshot, cache, language = 'ko', storage, publicationPromise, clock = () => new Date('2026-09-21T10:00:00Z') } = {}) {
+async function browserHarness({ snapshot, cache, language = 'ko', storage, publicationPromise, calendar, clock = () => new Date('2026-09-21T10:00:00Z') } = {}) {
   const html = await readFile(new URL('../site/index.html', import.meta.url), 'utf8');
   const menu = snapshot ?? JSON.parse(await readFile(new URL('./fixtures/menu-data/menu.json', import.meta.url), 'utf8'));
   const translations = cache === undefined ? JSON.parse(await readFile(new URL('./fixtures/menu-data/translations.json', import.meta.url), 'utf8')) : cache;
@@ -116,6 +116,9 @@ async function browserHarness({ snapshot, cache, language = 'ko', storage, publi
     assert.equal(path, 'data/publication.json');
     return { ok: true, json: async () => publicationPromise ?? { schema_version: 1, release_id: 'a'.repeat(64), menu, translations } };
   });
+  const calendarNode = document.createElement('script');
+  calendarNode.textContent = JSON.stringify(calendar ?? { source: 'ok', days: {} });
+  document.nodes.set('service-calendar', calendarNode);
   const options = { document, client, clock, browserLanguages: [language] };
   if (storage) options.storage = storage;
   const app = apps.createApp(options);
@@ -134,6 +137,7 @@ function withClass(node, className) {
 test('the browser entrypoint loads Pages JSON without Drive settings or an API key', async () => {
     const fixture = ingredientSnapshot(); const browser = await browserHarness(fixture); const paths = [];
     const globals = {
+      Date: class extends Date { constructor(...args) { super(...(args.length ? args : ['2026-09-21T10:00:00Z'])); } },
       document: browser.document, navigator: { languages: ['en'] }, localStorage: { getItem: () => null },
       fetch: async path => {
         paths.push(path);
@@ -367,35 +371,88 @@ test('preferences selected while a publication loads apply to its German fallbac
   assert.equal(browser.nodes.get('navigation').hidden, false);
 });
 
+test('Christmas closure, New Year and unknown days stay selectable across a Berlin weekend', async () => {
+  const christmas = { ko: '성탄절 휴무', en: 'Christmas break', de: 'Weihnachtsferien' };
+  const holiday = { ko: '신정', en: 'New Year’s Day', de: 'Neujahr' };
+  const calendar = { days: {
+    '2026-12-28': { closure: christmas },
+    '2027-01-01': { holiday, closure: christmas },
+  }, source: 'ok' };
+  const b = await browserHarness({ calendar, clock: () => new Date('2026-12-25T23:30:00Z') });
+  await b.start();
+  const strip = b.nodes.get('day-strip'), content = b.nodes.get('menu-content');
+  const dates = ['2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01'];
+  assert.deepEqual(strip.children.map(n => n.dataset.date), dates);
+  assert.equal(b.app.getState().selectedDate, dates[0]);
+  assert.match(content.textContent, /성탄절 휴무/);
+  assert.match(strip.children[4].getAttribute('aria-label'), /신정/);
+  await strip.children[1].emit('click');
+  assert.match(content.textContent, /미공개/);
+  assert.doesNotMatch(content.textContent, /휴무/);
+  await strip.children[4].emit('click');
+  assert.match(content.textContent, /신정/);
+  assert.match(content.textContent, /성탄절 휴무/);
+  const language = b.nodes.get('language');
+  language.value = 'de'; await language.emit('change');
+  assert.match(content.textContent, /Neujahr/);
+  const weekly = b.document.querySelectorAll('[data-view]').find(n => n.dataset.view === 'week');
+  await weekly.emit('click');
+  assert.deepEqual(withClass(content,'week-day-button').map(n=>n.dataset.date), dates);
+  assert.match(content.textContent, /Weihnachtsferien/);
+  language.value = 'en'; await language.emit('change');
+  assert.match(content.textContent, /New Year’s Day/);
+});
+
+test('a published meal remains visible on a legal holiday, while an explicit closure takes priority', async () => {
+  const holiday = { ko: '임시공휴일', en: 'Special holiday', de: 'Sonderfeiertag' };
+  for (const closed of [false, true]) {
+    const calendar = { source: 'ok', days: { '2026-09-21': { holiday, ...(closed ? {closure:holiday} : {}) } } };
+    const b = await browserHarness({ ...ingredientSnapshot(), calendar }); await b.start();
+    assert.match(b.nodes.get('day-strip').children[0].getAttribute('aria-label'), /임시공휴일/);
+    assert.equal(withClass(b.nodes.get('menu-content'), 'meal-card').length, closed ? 0 : 1);
+  }
+});
+
+test('missing or malformed notices warn independently without hiding meals or claiming a closure', async () => {
+  for (const calendar of [{source:'unavailable',days:{}}, {source:'ok',days:{'2026-09-21':{closure:{ko:'잘못된 휴무'}}}}]) {
+    const browser = await browserHarness({ ...ingredientSnapshot(), calendar });
+    await browser.start();
+    assert.equal(browser.nodes.get('calendar-note').hidden, false);
+    assert.equal(withClass(browser.nodes.get('menu-content'), 'meal-card').length, 1);
+    assert.doesNotMatch(browser.nodes.get('menu-content').textContent, /휴무/);
+  }
+});
+
 test('actual available navigation and preferences announce selected dates and preserve navigation focus without scrolling', async () => {
   const { rangeLabel } = await import('../dist/frontend/render.js');
   assert.equal(rangeLabel([{date:'2026-10-05'},{date:'2026-10-09'}], 'ko'), '10월 5일~9일');
   const yearCrossing = rangeLabel([{date:'2026-12-31'},{date:'2027-01-01'}], 'ko');
   assert.match(yearCrossing, /2026/); assert.match(yearCrossing, /2027/);
 
-  for (const [now, prefix] of [
-    ['2026-09-20T10:00:00Z', 'Today is not published; showing the next available menu.'],
-    ['2026-09-22T10:00:00Z', 'Showing the latest available past menu.']
+  for (const [now, selectedDay, description] of [
+    ['2026-09-20T10:00:00Z', '2026-09-21', /weekend.*21 Sept/],
+    ['2026-09-22T10:00:00Z', '2026-09-22', /22 Sept.*No menu/]
   ]) {
     const fallback = await browserHarness({ ...ingredientSnapshot(), language: 'en', clock: () => new Date(now) });
     await fallback.start();
     const state = fallback.app.getState(), actions = fallback.document.actions.length;
     const content = fallback.nodes.get('menu-content'), cards = [...content.children];
-    assert.equal(state.selectedDate, '2026-09-21');
+    assert.equal(state.selectedDate, selectedDay);
     await fallback.nodes.get('today-button').emit('click');
     assert.equal(fallback.app.getState(), state, 'Today fallback must not change an already selected day');
     assert.equal(fallback.document.actions.length, actions, 'Today fallback must not move focus or scroll');
     assert.deepEqual(content.children, cards, 'Today fallback must not rerender the menu');
     const announcement = fallback.nodes.get('live-status').textContent;
-    assert.ok(announcement.startsWith(prefix), 'Today must explain the unchanged fallback selection');
-    assert.match(announcement, /21 Sept/); assert.match(announcement, /Students/);
-    await fallback.nodes.get('previous-week').emit('click');
+    assert.match(announcement, description); assert.match(announcement, /Students/);
+    const picker = fallback.nodes.get('date-picker'); picker.value = '2026-09-20'; await picker.emit('change');
     assert.equal(fallback.nodes.get('live-status').textContent, announcement, 'Other no-op navigation must not announce');
     assert.equal(fallback.app.getState(), state); assert.equal(fallback.document.actions.length, actions);
   }
-  const writes = []; const browser = await browserHarness({ language: 'fr', storage: { getItem: key => key === 'mensa-language' ? 'en' : 'guest', setItem: (...entry) => writes.push(entry) } });
+  const writes = []; const browser = await browserHarness({ clock: () => new Date('2026-09-28T10:00:00Z'), language: 'fr', storage: { getItem: key => key === 'mensa-language' ? 'en' : 'guest', setItem: (...entry) => writes.push(entry) } });
   await browser.start(); assert.equal(browser.app.getState().language, 'en'); assert.equal(browser.app.getState().group, 'guest');
-  const dates = browser.app.getState().menu.value.days.map(day => day.date);
+  const dates = browser.app.getState().days.map(day => day.date);
+  assert.equal(dates.length, 10);
+  assert.equal(browser.nodes.get('previous-week').disabled, true);
   assert.deepEqual(browser.nodes.get('date-picker').children.map(option => option.value), dates);
   const selected = browser.app.getState().selectedDate; const initialActions = browser.document.actions.length;
   await browser.nodes.get('previous-week').emit('click'); assert.equal(browser.document.actions.length, initialActions);
@@ -425,7 +482,7 @@ test('actual available navigation and preferences announce selected dates and pr
   const today = browser.nodes.get('today-button'); today.focus(); const todayActions = browser.document.actions.length;
   await today.emit('click'); assert.equal(browser.app.getState().selectedDate, dates[0]); assert.equal(browser.app.getState().view, 'day');
   assert.equal(browser.document.activeElement, today); assert.equal(browser.document.actions.length, todayActions, 'Today selection must not move focus or scroll');
-  assert.match(browser.nodes.get('live-status').textContent, /next available/);
+  assert.match(browser.nodes.get('live-status').textContent, /28 Sept.*No menu/);
   const secondWeek = dates.find(date => date >= '2026-10-05'); const next = browser.nodes.get('next-week'); next.focus(); const weekActions = browser.document.actions.length; await next.emit('click');
   assert.equal(browser.app.getState().selectedDate, secondWeek);
   assert.equal(browser.document.activeElement, next); assert.equal(browser.document.actions.length, weekActions, 'Week navigation must not move focus or scroll');

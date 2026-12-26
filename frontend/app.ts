@@ -28,7 +28,7 @@ export function createApp(options: { document: Document; client: DataClient; clo
     const before = controller.getState(); controller.dispatch(event); const state = controller.getState();
     if (!rendered || state.menu.status !== 'ready') return;
     let prefix = '';
-    if (event.type === 'today' && state.selectedDate !== event.today && state.selectedDate !== null) prefix = state.selectedDate > event.today ? copyFor(state.language).todayUnavailable : copyFor(state.language).latestPast;
+    if (event.type === 'today' && state.selectedDate !== event.today) prefix = copyFor(state.language).todayUnavailable;
     if (state === before && !prefix) return;
     // navigate는 선택 결과를 라이브 영역에 알립니다. 날짜·주간·보기 컨트롤을 계속 조작할 수
     // 있도록 초점이나 화면 위치를 메뉴 본문으로 옮기지 않습니다.

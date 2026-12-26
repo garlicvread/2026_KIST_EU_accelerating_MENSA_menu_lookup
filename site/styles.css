@@ -266,7 +266,9 @@ h1 {
 
 .week-range {
   font-size: 16px;
-  font-weight: 550
+  font-weight: 550;
+  word-break: keep-all;
+  text-wrap: balance
 }
 
 .quiet-button {
@@ -286,7 +288,8 @@ h1 {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: 8px;
+  min-width: 0;
   position: relative;
   background: #edf0e9;
   border: 1px solid transparent;
@@ -303,6 +306,24 @@ h1 {
   font-size: 22px;
   font-weight: 500;
   line-height: 1.2
+}
+
+.day-badge {
+  font-size: 11px;
+  font-weight: 550;
+  color: #526458;
+  line-height: 1.4
+}
+
+.day-button[data-kind="holiday"][aria-pressed="false"] {
+  background: var(--amber-bg);
+  color: var(--amber)
+}
+
+.day-button[data-kind="holiday"] .day-badge,
+.day-button[data-kind="holiday"] .weekday,
+.day-button[aria-pressed="true"] .day-badge {
+  color: inherit
 }
 
 .day-button .today-dot {
@@ -342,7 +363,9 @@ h1 {
   border: 0;
   background: transparent;
   min-height: 44px;
-  max-width: 230px
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis
 }
 
 .menu-toolbar {
@@ -613,13 +636,37 @@ h2 {
   margin: 14px 0 6px
 }
 
-.empty-state {
-  padding: 38px 24px;
+.day-notice {
+  grid-column: 1 / -1;
+  padding: 28px 18px;
   text-align: center;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 15px;
-  color: var(--muted)
+  color: var(--muted);
+  overflow-wrap: anywhere
+}
+
+.day-notice h3,.day-notice h4 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600
+}
+
+.day-notice p {
+  margin: 6px 0 0;
+  font-size: 14px
+}
+
+.day-notice-closed {
+  background: var(--soft);
+  color: var(--green)
+}
+
+.day-notice-holiday {
+  background: var(--amber-bg);
+  border-color: #e6d8b5;
+  color: var(--amber)
 }
 
 .weekly-grid {
@@ -699,8 +746,10 @@ h2 {
   margin-top: 4px
 }
 
-.week-meals .empty-state {
-  border: 0
+.week-meals .day-notice {
+  border: 0;
+  border-radius: 0;
+  padding: 20px 12px
 }
 
 .loading-state {
@@ -802,6 +851,21 @@ h2 {
   }
 }
 
+@media(max-width:900px) {
+  .day-button {
+    flex-direction: column;
+    gap: 2px
+  }
+  .day-badge {
+    font-size: 10px
+  }
+  .day-button .today-dot {
+    bottom: auto;
+    top: 8px;
+    right: 6px
+  }
+}
+
 @media(max-width:760px) {
   .app-shell {
     padding: 0 22px
@@ -848,9 +912,6 @@ h2 {
   }
   .day-button .weekday {
     font-size: 11px
-  }
-  .day-button .today-dot {
-    bottom: 5px
   }
   .meal-grid,.weekly-grid {
     grid-template-columns: 1fr
