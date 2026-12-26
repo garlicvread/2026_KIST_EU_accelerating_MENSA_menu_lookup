@@ -17,11 +17,50 @@ export function rangeLabel(days: readonly MenuDay[], language: Language): string
   if (first.date.slice(0, 4) !== last.date.slice(0, 4)) options.year = 'numeric';
   return new Intl.DateTimeFormat(LOCALES[language], options).formatRange(new Date(`${first.date}T12:00:00Z`), new Date(`${last.date}T12:00:00Z`));
 }
+function renderPageViews(document: Document, language: Language, now: Date): boolean | undefined {
+  const footer = document.getElementById('page-views');
+  if (!footer) return;
+  footer.hidden = true;
+  const raw = footer.getAttribute('data-views');
+  if (!raw) return;
+  try {
+    const { date, today, yesterday, total } = JSON.parse(raw);
+    const valid = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !valid(today) || !valid(total)
+        || !(yesterday === null || valid(yesterday)) || total < today + (yesterday ?? 0)) return;
+    const copy = copyFor(language);
+    const count = (value: number | null) => value === null ? '—' : value.toLocaleString(LOCALES[language]) + copy.viewUnit;
+    const current = date === berlinToday(now);
+    const daily = current
+      ? `${copy.today} ${count(today)} · ${copy.yesterday} ${count(yesterday)}`
+      : `${dateLabel(date, language, { year: 'numeric', month: 'short', day: 'numeric' })} ${count(today)}`;
+    setText(footer, `${copy.pageViews} ${daily} · ${copy.totalViews} ${count(total)}`);
+    footer.hidden = false;
+    return current;
+  } catch { /* 잘못된 통계는 생략하고 식단을 표시합니다. */ }
+}
+
 export function createRenderer(options: { document: Document; clock: () => Date; retry: () => Promise<void>; navigate: (event: AppEvent) => void; details: (id: string, open: boolean) => void }) {
   const document = options.document;
   const cards = createCards(document, options.details);
   const daily = element(document, 'div', 'meal-grid'), weekly = element(document, 'div', 'weekly-grid');
   const calendar = readCalendar(document);
+  let footerTimer: number | undefined;
+  let footerLanguage: Language;
+  function updateFooter(): void {
+    const win = document.defaultView;
+    if (footerTimer !== undefined) win?.clearTimeout(footerTimer);
+    const now = options.clock();
+    if (renderPageViews(document, footerLanguage, now) && win) {
+      // 베를린 자정은 서머타임과 무관하게 UTC 정각입니다. 날짜가 지나면 타이머를 멈춥니다.
+      const hour = 3_600_000;
+      footerTimer = win.setTimeout(updateFooter, hour - now.getTime() % hour);
+    }
+  }
+  if (document.getElementById('page-views')?.getAttribute('data-views')) {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) updateFooter(); });
+    document.defaultView?.addEventListener('pageshow', updateFooter);
+  }
   const dailyNotice = element(document, 'div');
   const loading = element(document, 'div', 'loading-state'); loading.setAttribute('role', 'status');
   const loadingText = element(document, 'p'); const dot = element(document, 'span', 'loading-dot'); dot.setAttribute('aria-hidden', 'true'); syncChildren(loading, [dot, loadingText]);
@@ -136,6 +175,8 @@ export function createRenderer(options: { document: Document; clock: () => Date;
       const snapshotTime = required(document, 'snapshot-source-time', 'p');
       snapshotTime.hidden = state.menu.status !== 'ready';
       applyLanguage(state); const content = required(document, 'menu-content', 'div');
+      footerLanguage = state.language;
+      updateFooter();
       if (state.menu.status === 'failed') { renderError(state); return false; }
       if (state.menu.status !== 'ready') { hideNavigation(); content.setAttribute('aria-busy', 'true'); setText(loadingText, copyFor(state.language).loading); syncChildren(content, [loading]); return false; }
       const menu = state.menu.value, copy = copyFor(state.language); const now = options.clock(), today = berlinToday(now);

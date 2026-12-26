@@ -25,6 +25,58 @@ test('translations match the dish and ordered components; mismatch safely retain
 });
 
 
+test('page views use the Berlin date, a missing first yesterday, localized counts and a dated fallback', async () => {
+  let now = new Date('2026-09-21T21:59:00Z');
+  const { nodes, start } = await browserHarness({ clock: () => now });
+  const footer = nodes.get('page-views');
+  assert.ok(footer, 'expected a footer counter');
+  footer.setAttribute('data-views', JSON.stringify({ date: '2026-09-21', today: 1234, yesterday: null, total: 1234 }));
+  await start();
+  assert.equal(footer.hidden, false);
+  assert.match(footer.textContent, /조회수.*오늘 1,234회.*어제 —.*누적 1,234회/);
+  for (const [lang, label] of [['de', /Heute 1\.234.*Gestern —.*Gesamt 1\.234/], ['en', /Today 1,234.*Yesterday —.*Total 1,234/]]) {
+    nodes.get('language').value = lang; await nodes.get('language').emit('change');
+    assert.match(footer.textContent, label);
+  }
+  now = new Date('2026-09-21T22:00:00Z');
+  nodes.get('language').value = 'ko'; await nodes.get('language').emit('change');
+  assert.doesNotMatch(footer.textContent, /오늘/);
+  assert.match(footer.textContent, /21.*누적 1,234회/);
+});
+
+test('page views on an open tab stop saying today at Berlin midnight without reloading', async () => {
+  let now = new Date('2026-09-21T21:59:00Z');
+  const { nodes, document, start, requests } = await browserHarness({ clock: () => now });
+  let tick;
+  document.defaultView = {
+    setTimeout: (fn, delay) => { tick = fn; assert.ok(delay >= 60000 && delay < 61000); return 1; },
+    clearTimeout: () => { tick = undefined; },
+  };
+  const footer = nodes.get('page-views');
+  footer.setAttribute('data-views', '{"date":"2026-09-21","today":3,"yesterday":2,"total":5}');
+  await start();
+  assert.match(footer.textContent, /오늘 3회/);
+  assert.equal(typeof tick, 'function');
+  now = new Date('2026-09-21T22:00:00Z');
+  tick();
+  assert.doesNotMatch(footer.textContent, /오늘/);
+  assert.match(footer.textContent, /21.*3회.*누적 5회/);
+  assert.equal(requests.length, 1);
+});
+
+test('page views distinguish zero from missing or malformed optional data', async () => {
+  for (const value of [undefined, 'bad', '{"date":"2026-09-21","today":0,"yesterday":2,"total":2}']) {
+    const { nodes, start } = await browserHarness();
+    const footer = nodes.get('page-views');
+    assert.ok(footer);
+    if (value) footer.setAttribute('data-views', value);
+    await start();
+    if (value?.startsWith('{')) assert.match(footer.textContent, /오늘 0회.*어제 2회/);
+    else assert.equal(footer.hidden, true);
+    assert.equal(nodes.get('menu-content').getAttribute('aria-busy'), 'false');
+  }
+});
+
 function pricedSnapshot() {
   return {
     schema_version: 1,

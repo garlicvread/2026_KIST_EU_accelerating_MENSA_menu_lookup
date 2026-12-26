@@ -31,7 +31,7 @@ python3 -m scripts.local_refresh --config /path/to/worker.toml --status
 
 `idle`은 새 수집 작업 없음, `waiting`은 재시도 시각 전, `busy`는 다른 실행이 잠금 보유, `completed`는 해당 수집 작업의 Drive 게시 확인 완료입니다. 같은 공개본을 유지한 수집도 완료될 수 있습니다. `deferred`는 작업 조건 미충족이므로 `reason`을 확인합니다. 최상위 수집 결과가 `failed`·`blocked`이면 CLI는 종료 코드 1을 반환합니다. `last_result.translations.status`와 `last_result.deployment.status`는 별도 번역·배포 결과입니다. 수집 완료와 번역·배포 대기 또는 실패가 함께 나타날 수 있으며 종료 코드 0만으로 번역 완료나 Pages 반영을 판단하지 않습니다.
 
-Drive·directory 수집에서 `no_data`는 식단표에 날짜와 메뉴 항목이 없고 원본이 “Für die nächsten 2 Wochen liegen keine Daten vor.”라고 명시한 경우입니다. 작업자는 기존 공개본과 마지막으로 메뉴를 검증한 `source-check.json`을 유지하며, 이번 실행에서 번역·게시·배포를 건너뛰고 종료 코드 0을 반환합니다. 안내가 없거나 날짜 탭·패널이나 메뉴 구조가 일부만 남은 응답은 계속 오류로 처리합니다.
+Drive·directory 수집에서 `no_data`는 식단표에 날짜와 메뉴 항목이 없고 원본이 “Für die nächsten 2 Wochen liegen keine Daten vor.”라고 명시한 경우입니다. 작업자는 기존 공개본과 마지막으로 메뉴를 검증한 `source-check.json`을 유지하며, 이번 실행에서 식단 번역·게시·배포를 건너뛰고 종료 코드 0을 반환합니다. 별도로 설정한 조회수 갱신은 새 식단이 없어도 계속됩니다. 안내가 없거나 날짜 탭·패널이나 메뉴 구조가 일부만 남은 응답은 계속 오류로 처리합니다.
 
 일반 수집이나 재시도 시각이 된 수집에서 `no_data`를 확인하면 큐는 해당 슬롯을 완료하고 다음 15분 슬롯에 원본을 다시 확인합니다. 이미 준비한 Drive 업로드가 만료되거나 원격 자료가 바뀌어 새 메뉴가 필요하면 큐는 기존 작업과 준비본을 보존하고 15분 뒤부터 다시 수집합니다. 작업자가 확인한 결과와 해당 슬롯은 `last_result.status`와 `last_result.period`에서 확인합니다.
 
@@ -54,6 +54,23 @@ Drive·directory 수집에서 `no_data`는 식단표에 날짜와 메뉴 항목�
 GitHub Pages에서 [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/get-started/)를 사용할 때는 호스팅과 DNS를 유지합니다. Web Analytics에 사이트의 호스트 이름을 등록하고 해당 사이트의 스크립트에서 `data-cf-beacon`의 공개 `token` 값만 복사합니다. 저장소의 Settings → Secrets and variables → Actions → Variables에서 `MENSA_CLOUDFLARE_ANALYTICS_TOKEN`으로 등록합니다. 32자리 16진수 공개 사이트 식별자만 허용하며 HTML에 노출되므로 계정 API 키나 비밀 토큰을 입력하지 마세요.
 
 변수를 변경한 뒤 [Pages 배포](deployment.md#github-pages에-화면-코드-게시하기)를 실행합니다. 브라우저에서 식단 페이지를 열고 Cloudflare 대시보드에서 해당 호스트와 식단 경로의 조회를 확인합니다. 여러 프로젝트가 호스트를 공유하면 경로로 구분합니다. 식단 날짜 변경은 페이지를 새로 여는 동작과 다릅니다. 통계를 끄려면 변수를 지우고 다시 배포합니다. 변수가 없거나 비어 있으면 스크립트를 넣지 않습니다.
+
+### 하단에 조회수 표시하기
+
+맥의 Drive 수집기는 `[deployment]` 설정과 전용 파일이 있을 때 15분 주기로 Cloudflare에서 이 저장소의 GitHub Pages 경로와 그 아래 `index.html`의 페이지 조회수를 읽습니다. 봇을 제외한 페이지 로드 횟수이며 방문자 수와는 다릅니다. 베를린 자정 기준으로 집계하며, 수집 첫날에는 어제 값을 `—`로 표시합니다. 날짜가 지난 게시본은 오늘 대신 집계 날짜를 보여 줍니다. 맥이 절전 중이거나 Cloudflare 반영과 Pages 배포가 지연되면 최신 조회가 늦게 보일 수 있습니다.
+
+Cloudflare에서 해당 계정 하나에 [Account Analytics 읽기 권한](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/)만 부여한 토큰을 만듭니다. 맥의 작업자 상태 경로에 `analytics` 폴더를 소유자 전용(`0700`)으로 만들고 그 안에 `cloudflare.env` 파일(`0600`)을 두세요. 아래 네 항목을 한 줄에 하나씩 `이름=값` 형식으로 따옴표 없이 저장합니다. 이 파일은 Git이나 Actions에 올리지 않습니다.
+
+| 이름 | 값 |
+| --- | --- |
+| `MENSA_CF_TOKEN` | 통계 읽기 전용 비밀 토큰 |
+| `MENSA_CF_ACCOUNT` | Cloudflare 대시보드의 계정 ID |
+| `MENSA_CF_SITE` | Web Analytics 주소 중 `siteTag~in`에 해당하는 사이트 ID |
+| `MENSA_CF_START` | 추적을 시작한 독일 현지 날짜(`YYYY-MM-DD`) |
+
+맥의 `gh` 로그인에는 이 저장소의 Actions 변수 쓰기와 워크플로 실행 권한이 필요합니다. 수집기는 `analytics/daily.json`에 날짜별 조회수를 보관하며 최근 날짜를 다시 읽어 덮어씁니다. 누적값 보존을 위해 이 파일을 비공개로 백업하세요. 오래된 기록을 다시 가져오면 [Cloudflare 표본 추출](https://developers.cloudflare.com/web-analytics/limits/)에 따라 값이 달라질 수 있습니다. 새 집계가 있으면 `MENSA_PAGE_VIEWS` 저장소 변수에 날짜와 집계값 세 개만 저장하고 Pages 배포를 요청합니다. 공개 페이지에서 확인한 집계가 그대로면 배포를 생략합니다.
+
+실행 결과의 `page_views`는 공개 확인 시 `current`, 배포 대기 중에는 `pending`, 통계 오류 시에는 `unavailable`입니다. 통계 오류는 식단 작업의 종료 상태를 바꾸지 않습니다. 표시를 끄려면 맥의 `analytics` 폴더를 비공개 백업 위치로 옮기고 `MENSA_PAGE_VIEWS`를 삭제한 뒤 Pages를 다시 배포합니다. 사용하지 않는 읽기 토큰은 Cloudflare에서 폐기하세요.
 
 ## 공휴일과 멘자 휴무
 
