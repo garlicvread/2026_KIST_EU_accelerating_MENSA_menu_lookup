@@ -121,7 +121,8 @@ def _validate_settings(settings, key, idle_timeout, poll_interval, probe_timeout
                 or any(value is not None for value in (settings.binary, settings.models_dir, settings.log_dir))):
             raise GenerationError('invalid_config')
     elif settings.mode == 'managed':
-        if (settings.provider != 'ollama' or settings.url is not None
+        if (settings.provider not in ('ollama', 'mlx') or settings.url is not None
+                or (settings.provider == 'mlx' and key)
                 or not all(isinstance(path, Path) and path.is_absolute()
                            for path in (settings.binary, settings.models_dir, settings.log_dir))):
             raise GenerationError('invalid_config')
@@ -280,6 +281,11 @@ def model_session(settings, *, key='', startup_idle_timeout=None, poll_interval=
     _validate_paths(settings)
     # 한 세션의 재시작 기록은 같은 로그에 남기며, 다음 작업 세션에서만 비웁니다.
     with _private_log(settings.log_dir) as log:
+        if settings.provider == 'mlx':
+            from mensa.glimmer_runtime import glimmer_session
+            with glimmer_session(settings, log, idle_timeout, launch, stop) as generate:
+                yield {**result, 'generate': generate}
+            return
         for attempt in range(settings.startup_restarts + 1):
             try:
                 port = choose_port()

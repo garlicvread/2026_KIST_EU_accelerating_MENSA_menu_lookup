@@ -219,7 +219,7 @@ def _parse_inference(value: object, paths: WorkerPaths, config_path: Path) -> In
     _require_keys(values, common + (managed_names if mode == "managed" else ("url",)), config_path,
                   "[inference]", optional=startup_names if mode == "managed" else ())
     identity = {name: _require_string(values, name, config_path, "inference") for name in common}
-    providers = {"ollama"} if mode == "managed" else {"ollama", "openai"}
+    providers = {"ollama", "mlx"} if mode == "managed" else {"ollama", "openai"}
     if identity["provider"] not in providers:
         raise ValueError(f"Worker config {config_path}: invalid inference.provider for {mode} mode; expected {', '.join(sorted(providers))}")
     if mode == "external":
@@ -247,6 +247,13 @@ def _parse_inference(value: object, paths: WorkerPaths, config_path: Path) -> In
     binary = resolved["binary"]
     if binary == paths.public_dir or paths.public_dir in binary.parents:
         raise ValueError(f"Worker config {config_path}: inference.binary ({binary}) must not be inside paths.public_dir ({paths.public_dir})")
+    if identity['provider'] == 'mlx':
+        # Python은 가상 환경의 실행 링크를 통해 시작해야 그 환경의 MLX를 찾습니다.
+        link = config_path.parent / values['binary']
+        interpreter = link.parent.resolve() / link.name
+        if interpreter == paths.public_dir or paths.public_dir in interpreter.parents:
+            raise ValueError('inference.binary must not be inside paths.public_dir')
+        resolved['binary'] = interpreter
     return InferenceSettings(**identity, url=None, **resolved, startup_idle_seconds=idle, startup_restarts=restarts)
 
 

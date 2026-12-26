@@ -13,7 +13,7 @@
 | 설정 | `--config PATH`로 전체 TOML을 지정합니다. `--base BASE`는 `BASE/worker.toml`을 읽습니다. |
 | 로컬 게시 준비 폴더 | 검증한 메뉴·번역 릴리스를 저장하는 `paths.public_dir`입니다. |
 | Python | Python 3.12 이상을 사용합니다. |
-| 모델 | 준비된 Ollama를 쓰는 `managed` 또는 실행 중인 endpoint를 쓰는 `external`입니다. |
+| 모델 | 준비된 Ollama 또는 MLX를 쓰는 `managed` 또는 실행 중인 endpoint를 쓰는 `external`입니다. |
 | 번역 실행 자원 | `resources`의 플랫폼·가용 메모리·CPU 부하 기준을 적용합니다. |
 | 자동 실행 | 호스트의 LaunchAgent 또는 systemd timer가 실행 기회를 제공합니다. |
 | 데이터 목적지 | 설정한 rclone remote·폴더 ID·안정된 `current.json` 파일 ID |
@@ -48,6 +48,12 @@ Drive·directory 수집에서 `no_data`는 식단표에 날짜와 메뉴 항목�
 번역은 같은 원문·구성품 key에서 재사용하거나 교체하며 공개용 데이터와 비공개 재사용 캐시의 수명을 분리합니다. 과거 메뉴를 단순 순회·복사한 것만으로 미사용 항목의 마지막 사용일을 갱신하지 않습니다. 현재 메뉴·진행 작업·보호된 교정에 필요한 번역은 임의로 제거하지 않습니다.
 
 같은 준비 폴더와 Drive 목적지에 한 수집기만 연결합니다. 업로드 후 읽기 확인은 동시 원격 작성·전원 손실을 원자적으로 되돌린다는 보장이 아닙니다. 원격 오류가 나면 관찰한 결과와 보존한 준비본을 대조해 해당 단계만 복구해 주세요.
+
+## 페이지 조회 통계
+
+GitHub Pages에서 [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/get-started/)를 사용할 때는 호스팅과 DNS를 유지합니다. Web Analytics에 사이트의 호스트 이름을 등록하고 해당 사이트의 스크립트에서 `data-cf-beacon`의 공개 `token` 값만 복사합니다. 저장소의 Settings → Secrets and variables → Actions → Variables에서 `MENSA_CLOUDFLARE_ANALYTICS_TOKEN`으로 등록합니다. 32자리 16진수 공개 사이트 식별자만 허용하며 HTML에 노출되므로 계정 API 키나 비밀 토큰을 입력하지 마세요.
+
+변수를 변경한 뒤 [Pages 배포](deployment.md#github-pages에-화면-코드-게시하기)를 실행합니다. 브라우저에서 식단 페이지를 열고 Cloudflare 대시보드에서 해당 호스트와 식단 경로의 조회를 확인합니다. 여러 프로젝트가 호스트를 공유하면 경로로 구분합니다. 식단 날짜 변경은 페이지를 새로 여는 동작과 다릅니다. 통계를 끄려면 변수를 지우고 다시 배포합니다. 변수가 없거나 비어 있으면 스크립트를 넣지 않습니다.
 
 ## 공휴일과 멘자 휴무
 
@@ -145,10 +151,10 @@ python3 -m scripts.local_refresh --config /path/to/worker.toml --status
 | `paths.checkout_dir` | 코드와 검토 번역 사전을 읽는 체크아웃입니다. 운영 JSON을 쓰지 않습니다. |
 | `paths.state_dir` | 0700 비공개 큐·결과·중간 번역·준비 저널 폴더입니다. |
 | `paths.public_dir` | 검증한 메뉴·번역 릴리스를 담는 로컬 게시 준비 폴더입니다. |
-| `inference.mode` | `managed`는 준비된 Ollama를 시작/종료하고 `external`은 실행 중인 모델을 사용합니다. |
-| `inference.provider` | managed는 `ollama`, external은 `ollama` 또는 `openai`입니다. |
+| `inference.mode` | `managed`는 Ollama나 MLX를 시작하고 종료하며 `external`은 실행 중인 모델을 사용합니다. |
+| `inference.provider` | managed는 `ollama` 또는 `mlx`, external은 `ollama` 또는 `openai`입니다. |
 | `inference.model`, `revision` | 실제 모델 이름과 버전입니다. managed Ollama는 실제 보고되는 digest와 revision이 일치해야 합니다. |
-| `inference.startup_idle_seconds` | managed 전용 선택 값이며 기본 120초입니다. 시작 중 CPU·로그 활동이 없는 연속 시간의 양의 유한 숫자입니다. 전체 시작 시간 제한이 아닙니다. |
+| `inference.startup_idle_seconds` | managed 전용 선택 값이며 기본 120초입니다. Ollama의 시작 중 무활동 한도이며 MLX에서는 가중치 확인을 포함한 시작 응답 대기 한도입니다. |
 | `inference.startup_restarts` | managed 전용 선택 값이며 기본 1입니다. 시작 실패를 정리한 뒤 즉시 재시작할 최대 횟수인 0 이상의 정수입니다. |
 | `resources.platform` | 실제 호스트의 `macos` 또는 `linux`입니다. |
 | `resources.min_available_bytes` | 최소 가용 메모리의 양의 정수 바이트입니다. |
@@ -162,7 +168,26 @@ checkout/state/public 세 경로는 같거나 서로 포함할 수 없습니다.
 
 external에는 `url`만 추가하고 managed 전용 키를 섞지 않습니다. Ollama의 실제 요청은 loopback `/api/chat`을 사용하며 query를 허용하지 않습니다. OpenAI-compatible은 실제 요청 endpoint 전체를 지정합니다. 설정 기반 CLI에는 API key TOML 필드가 없으며 현재 빈 key를 전달하므로 인증이 필요한 endpoint는 별도의 검토된 연결이 필요합니다.
 
-모델 번역 재사용은 provider/model/revision과 번역 정책·주의 표시 대응표의 지문으로 판단합니다. 일시적인 URL·포트·API key는 설정 기반 재사용 정체성에 넣지 않습니다. revision은 운영자 선언이며 가중치 검증 결과는 아닙니다. Drive의 `--base`와 `--config`는 같은 설정 기반 번역 실행기를 사용합니다. `--base`는 설정 파일을 BASE에서 찾는 편의 경로입니다. 모델·자원은 TOML 선언을 적용하고 전원 조건은 선택한 플랫폼의 구현을 사용합니다. 생성 조건 기록이 없는 이전 모델 번역은 우선 표시하고 별도 번역 작업에서 현 설정으로 재생성할 수 있습니다. 운영체제별 자동 실행 등록과 자원 측정은 해당 호스트에 맞는 구현을 사용합니다.
+모델 번역 재사용은 provider/model/revision과 번역 정책·주의 표시 대응표의 지문으로 판단합니다. 일시적인 URL·포트·API key는 설정 기반 재사용 정체성에 넣지 않습니다. MLX는 파일 지문을 확인하고 Ollama는 제공된 태그 정보를 확인합니다. 외부 모델의 revision은 운영자가 지정합니다. Drive의 `--base`와 `--config`는 같은 설정 기반 번역 실행기를 사용합니다. `--base`는 설정 파일을 BASE에서 찾는 편의 경로입니다. 모델·자원은 TOML 선언을 적용하고 전원 조건은 선택한 플랫폼의 구현을 사용합니다. 생성 조건 기록이 없는 이전 모델 번역은 우선 표시하고 별도 번역 작업에서 현 설정으로 재생성할 수 있습니다. 운영체제별 자동 실행 등록과 자원 측정은 해당 호스트에 맞는 구현을 사용합니다.
+
+### Apple Silicon에서 로컬 Glimmer로 전환하기
+
+수집기와 별도로 `mlx-vlm`이 Muse Glimmer를 지원하는 Python 가상 환경과 로컬 MLX 가중치 폴더를 준비합니다. Python 3.12와 `mlx-vlm==0.8.6`에서 텍스트 입력을 확인했습니다. 수집기 Python에 MLX를 설치할 필요는 없습니다. 기존 멘자 설치에서는 가중치를 `BASE/models/glimmer`에, 가상 환경을 `BASE/runtime/mlx`에 두세요. 해당 경로를 설정하면 `models`와 `runtime`에 보존한 기존 모델과 실행 파일도 식단 저장 용량에서 제외됩니다. 모델 파일은 Pages나 저장소에 포함하지 마세요.
+
+[자동 실행을 멈추고](#실패-확인과-재시도) 기존 설정을 백업합니다. 체크아웃에서 `python3 -B -m mensa.glimmer_worker --revision BASE/models/glimmer`을 실행하고 출력된 `sha256:`으로 시작하는 값 전체를 아래 `revision`에 지정합니다. 모델 폴더의 가중치·설정·채팅 템플릿 파일을 변경했다면 다시 계산합니다. `worker.toml`에서 기존 `[inference]` 절만 교체하고 실행 파일은 가상 환경의 Python 경로를 유지합니다.
+
+```toml
+[inference]
+mode = "managed"
+provider = "mlx"
+model = "Muse-Glimmer-1.5-30B-MLX-4bit"
+revision = "위 명령으로 계산한 지문"
+binary = "runtime/mlx/bin/python"
+models_dir = "models/glimmer"
+log_dir = "logs"
+```
+
+`python3 -m scripts.local_refresh --base BASE --status`에서 설정을 확인하고 자동 실행을 재개합니다. 유효한 새 식단에 모델 번역이 필요할 때 수집기가 파일 지문을 확인하고 한 번 로드한 모델을 묶음 안에서 재사용합니다. 별도 HTTP 서버를 띄우지 않습니다. 완료한 최종 응답만 기존 메뉴와 주의 표시 검증을 거쳐 저장합니다. 원본이 휴무 중이고 공개 식단이 만료됐다면 새 식단을 받을 때까지 자동 번역을 보류합니다. 전환을 되돌릴 때는 자동 실행을 멈추고 이전 설정의 `[inference]` 절을 복원합니다.
 
 ## 새 환경에 설치할 때
 
