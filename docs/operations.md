@@ -195,7 +195,11 @@ macOS에서는 예를 들어 `~/Library/Application Support/Mensa`를 BASE로 �
 python3 -m scripts.install_local_worker --base "$HOME/Library/Application Support/Mensa"
 ```
 
-설치기는 현재 사용자의 `~/Library/LaunchAgents/io.github.garlicvread.mensa-refresh.plist`를 작성·등록합니다. 등록 시와 900초 간격으로 `--base` 수집기를 호출합니다. 정상 LaunchAgent를 유지하는 코드 갱신이나 Drive 전환에서는 재설치할 필요가 없습니다.
+설치기는 `BASE/Mensa Refresh` 실행 래퍼를 소유자 전용 권한(`0700`)으로 준비한 뒤 현재 사용자의 `~/Library/LaunchAgents/io.github.garlicvread.mensa-refresh.plist`를 작성·등록합니다. launchd는 등록 시와 900초 간격으로 이 래퍼를 호출합니다. 래퍼는 `exec "$@"`로 설치에 사용한 Python에 인수와 환경 변수를 그대로 전달해 `-m scripts.local_refresh --base` 수집기를 실행합니다.
+
+재설치할 때 설치기는 현재 사용자가 소유하고 내용이 일치하는 일반 파일만 래퍼로 재사용하며 필요하면 권한을 `0700`으로 복구합니다. 같은 경로에 수정한 파일이나 다른 소유자의 파일, 심볼릭 링크, 하드 링크 또는 디렉터리가 있으면 설치를 중단합니다. 해당 경로의 용도를 확인하고 필요한 파일을 별도 경로에 보존한 뒤 다시 설치해 주세요.
+
+Python을 직접 호출하는 기존 LaunchAgent에 래퍼를 적용하려면 위 설치 명령을 한 번 다시 실행해 주세요. 이후 일반 코드 갱신이나 Drive 전환에서는 정상 LaunchAgent를 재설치할 필요가 없습니다.
 
 현재 작업을 중지할 때는 다음 명령을 사용합니다.
 
@@ -263,7 +267,7 @@ Actions의 `Deploy Pages and menu data`는 요청한 `release_id`가 새로 내�
 | `python3 -m scripts.retention` | `--config PATH`로 정리 후보를 읽기 전용 JSON으로 출력합니다. `--apply`는 같은 큐 잠금에서 현재 원격·준비 참조를 확인하고 적용합니다. |
 | `python3 -m scripts.update_menu` | `--data-dir DIR`로 메뉴/번역 폴더를 선택합니다. `--validate-only`는 저장된 쌍만 검사합니다. 이를 빼면 수집·번역 후 그 로컬 쌍을 갱신하며 Drive 게시를 대신하지 않습니다. |
 | `python3 -m scripts.build_site` | `--drive-file-id ID`는 Drive 묶음을 내려받아 화면과 JSON을 빌드합니다. `--data-dir DIR`는 명시한 로컬 쌍을 포함하며 두 옵션은 상호 배타적입니다. |
-| `python3 -m scripts.install_local_worker` | macOS LaunchAgent 설치기입니다. `--write-only`는 plist를 쓰되 등록·중지는 하지 않습니다. |
+| `python3 -m scripts.install_local_worker` | macOS LaunchAgent 설치기입니다. `--write-only`는 `Mensa Refresh` 래퍼와 plist를 쓰고 등록·중지는 생략합니다. |
 
 빌더의 `--source` 기본은 `site`, `--output`은 `.tmp/pages`, `--compiled`는 `dist/frontend`, `--glossary`는 `data/notice-translations.json`이며 코드 루트 기준입니다. 출력은 새 폴더여야 합니다. Python 빌더는 TypeScript를 컴파일하지 않으므로 먼저 `npm run compile`을 실행하거나 `npm run build -- --drive-file-id FILE_ID --output NEW_DIR`를 사용합니다.
 
