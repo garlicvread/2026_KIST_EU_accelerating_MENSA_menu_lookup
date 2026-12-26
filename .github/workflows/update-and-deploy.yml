@@ -4,6 +4,9 @@ run-name: ${{ inputs.release_id && format('Deploy menu {0}', inputs.release_id) 
 on:
   push:
     branches: [main]
+  schedule:
+    # Keep the calendar current even when the menu widget reports no data.
+    - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
       release_id:
@@ -38,6 +41,8 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Install Pages calendar dependencies
+        run: python -m pip install -r requirements-pages.txt
       - name: Install locked frontend compiler
         run: npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
       - name: Regression tests
@@ -53,7 +58,7 @@ jobs:
       - name: Download validated Drive data and build Pages
         env:
           MENSA_DRIVE_FILE_ID: ${{ vars.MENSA_DRIVE_FILE_ID }}
-        run: python -m scripts.build_site --drive-file-id "$MENSA_DRIVE_FILE_ID"
+        run: python -m scripts.build_site --with-calendar --drive-file-id "$MENSA_DRIVE_FILE_ID"
       - uses: actions/configure-pages@v5
         id: pages
       - name: Confirm requested release and skip superseded publication

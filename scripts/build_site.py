@@ -22,6 +22,7 @@ import urllib.request
 from mensa.drive_publication import read_publication
 from mensa.publication import validate_publication
 from mensa.releases import DirectoryPublisher, _json_bytes
+from scripts.build_calendar import collect_calendar
 from scripts.notices import load_glossary
 
 
@@ -180,7 +181,7 @@ def _write_public(path, payload):
 
 def build_site(source: Path, output: Path, *, compiled=ROOT / 'dist/frontend',
                glossary=ROOT / 'data/notice-translations.json', data_dir=None,
-               drive_file_id=None) -> None:
+               drive_file_id=None, calendar=None) -> None:
     """입력 사이트·컴파일 결과·용어집에서 새 output 디렉터리를 만들며 반환값은 없습니다.
 
     drive_file_id를 지정하면 빌드 실행기가 공개 Drive 묶음을 내려받습니다. 로컬 모드에서는
@@ -231,6 +232,13 @@ def build_site(source: Path, output: Path, *, compiled=ROOT / 'dist/frontend',
     styles_url = f'assets/styles-{hashlib.sha256(styles).hexdigest()}.css'
     html = _replace_reference(html, 'app.js', main_url)
     html = _replace_reference(html, 'styles.css', styles_url)
+    if calendar is not None:
+        if html.count('</head>') != 1:
+            raise ValueError('Expected one closing head tag for the calendar')
+        # JSON 문자열이 script 요소를 닫거나 새 HTML을 만들 수 없도록 이스케이프합니다.
+        payload = json.dumps(calendar, ensure_ascii=False, allow_nan=False, sort_keys=True)
+        payload = payload.replace('&', r'\u0026').replace('<', r'\u003c').replace('>', r'\u003e')
+        html = html.replace('</head>', f'  <script type="application/json" id="service-calendar">{payload}</script>\n</head>')
 
     _mkdir_public(output.parent)
     # build_site는 mkdir에 성공해야 출력 디렉터리의 정리 책임을 얻습니다. 다른 실행이 만든
@@ -272,13 +280,17 @@ def main() -> None:
     parser.add_argument('--output', type=Path, default=ROOT / '.tmp/pages')
     parser.add_argument('--compiled', type=Path, default=ROOT / 'dist/frontend')
     parser.add_argument('--glossary', type=Path, default=ROOT / 'data/notice-translations.json')
+    parser.add_argument('--with-calendar', action='store_true', help='Include Saarland holidays and official Mensa notices')
     data_source = parser.add_mutually_exclusive_group()
     data_source.add_argument('--drive-file-id', help='Download this public Drive current.json and include validated data in Pages')
     data_source.add_argument('--data-dir', type=Path, help='Explicit local menu.json and translations.json directory')
     args = parser.parse_args()
     try:
+        calendar = collect_calendar() if args.with_calendar else None
+        if calendar and calendar['source'] != 'ok':
+            print('Warning: unable to verify the Mensa closure notices')
         build_site(args.source, args.output, compiled=args.compiled, glossary=args.glossary,
-                   data_dir=args.data_dir, drive_file_id=args.drive_file_id)
+                   data_dir=args.data_dir, drive_file_id=args.drive_file_id, calendar=calendar)
     except (OSError, ValueError) as error:
         parser.exit(1, f'Site build failed: {error}\n')
     print(f'Built Pages at {args.output}')

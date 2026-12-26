@@ -24,12 +24,23 @@ test('date, available-week and Today navigation handles year/month bounds withou
   state = states.transition(state, { type: 'week', offset: 1 }); assert.equal(state.selectedDate, '2027-02-01');
   assert.equal(states.transition(state, { type: 'week', offset: 1 }), state);
   state = states.transition(state, { type: 'date', date: '2026-12-31' }); assert.equal(state.view, 'day');
-  assert.equal(states.transition(state, { type: 'date', date: '2026-12-30' }), state);
+  state = states.transition(state, { type: 'date', date: '2026-12-30' });
+  assert.equal(state.selectedDate, '2026-12-30');
+  assert.equal(states.transition(state, { type: 'date', date: '2027-01-02' }), state);
   state = states.transition(state, { type: 'view', view: 'week' });
   state = states.transition(state, { type: 'today', today: '2027-01-02' }); assert.equal(state.selectedDate, '2027-01-04'); assert.equal(state.view, 'day');
   assert.deepEqual(value.days.map(d => d.date), ['2026-12-31', '2027-01-01', '2027-01-04', '2027-02-01']);
 });
 
+
+test('all displayed weeks have exactly five weekdays, including across DST, with no invented meals', () => {
+  const publication = frozen([{ date: '2026-03-28', meals: [] }, { date: '2026-03-30', meals: [] }]);
+  const days = selectors.calendarDays(publication, '2026-03-29');
+  assert.deepEqual(selectors.groupWeeks(days).map(week => week.days.length), [5, 5, 5]);
+  assert.deepEqual(days.slice(4, 7).map(item => item.date), ['2026-03-27', '2026-03-30', '2026-03-31']);
+  assert.equal(days[5], publication[1]);
+  assert.ok(days.every(day => day.meals.length === 0));
+});
 
 test('selectors use Berlin dates and coverage without treating unchanged content as collector failure', () => {
   for (const [utc, date] of [['2026-09-20T22:30:00Z','2026-09-21'],['2026-12-20T23:30:00Z','2026-12-21']]) assert.equal(selectors.berlinToday(new Date(utc)), date);

@@ -49,6 +49,29 @@ Drive·directory 수집에서 `no_data`는 식단표에 날짜와 메뉴 항목�
 
 같은 준비 폴더와 Drive 목적지에 한 수집기만 연결합니다. 업로드 후 읽기 확인은 동시 원격 작성·전원 손실을 원자적으로 되돌린다는 보장이 아닙니다. 원격 오류가 나면 관찰한 결과와 보존한 준비본을 대조해 해당 단계만 복구해 주세요.
 
+## 공휴일과 멘자 휴무
+
+Pages가 배포 때마다 [공식 식단 페이지](https://www.stw-saarland.de/gastro/mensa-saarbruecken/)에서 독일어 안내 배너를 읽습니다. 식단이 바뀌지 않는 날에도 매일 UTC 04시 17분에 갱신을 요청합니다. Actions 대기 시간에 따라 실제 반영 시각은 달라질 수 있습니다. 달력은 페이지 HTML에 들어가며 식단·번역 게시본의 ID나 수집기 설치를 바꾸지 않습니다.
+
+공식 배너에서 대상과 연도가 명시된 종일 휴무만 읽습니다. 지원하지 않는 문장, 일부 시간대 휴무와 다른 캠퍼스 공지는 건너뜁니다. 공지에서 날짜가 사라지면 다음 빌드에서 자동 표시도 사라집니다. 원본을 읽거나 식별하지 못하면 확인 실패 안내와 함께 공휴일·검토한 예외·기존 메뉴를 표시합니다. 메뉴가 없다는 사실만으로 휴무를 판단하지 않습니다.
+
+법정 공휴일은 [holidays](https://pypi.org/project/holidays/)의 독일 자를란트(`DE-SL`) 달력을 사용합니다. 베를린 기준 전년·올해·내년을 계산합니다. 공휴일에 메뉴가 있으면 그대로 보여 드리며, 종일 휴무가 확인된 날에는 메뉴 대신 휴무 사유를 표시합니다. 새 임시공휴일은 설치한 라이브러리에 즉시 반영되지 않을 수 있습니다.
+
+새 공휴일이나 자동으로 읽지 못한 휴무는 공공기관 또는 멘자 발표를 확인한 후 [calendar-overrides.json](../data/calendar-overrides.json)의 배열에 하루당 한 항목씩 추가해 주세요. 아래 날짜와 주소는 형식 예시입니다. `holiday`는 공휴일, `closure`는 멘자 종일 휴무입니다. 평일 날짜, 근거가 되는 공개 HTTPS 주소와 한국어·영어·독일어 이름을 입력합니다. 같은 날짜에 두 종류를 함께 등록할 수 있지만 같은 종류의 중복은 빌드 오류입니다. 공식 배너와 등록한 휴무가 겹치면 배너의 사유를 사용합니다.
+
+```json
+[
+  {
+    "date": "2030-06-03",
+    "type": "holiday",
+    "source": "https://example.org/announcement",
+    "name": {"ko": "임시공휴일", "en": "Special public holiday", "de": "Sonderfeiertag"}
+  }
+]
+```
+
+수정한 파일이 `main`에 반영되면 Pages가 다시 배포됩니다. 임시 지정이 취소되면 항목을 지워 주세요. 라이브러리 버전을 변경할 때는 [독일 연방은행 공휴일 달력](https://www.bundesbank.de/de/aufgaben/unbarer-zahlungsverkehr/target/feiertagskalender-2027-749314)에서 적용 연도와 전국·자를란트 공휴일을 대조해 주세요. 은행만 쉬는 날은 제외합니다.
+
 ## 실패 확인과 재시도
 
 ### 수집 확인과 공개 자료 상태를 확인하는 순서
@@ -254,7 +277,7 @@ repository = "garlicvread/2026_KIST_EU_accelerating_MENSA_menu_lookup"
 workflow = "update-and-deploy.yml"
 ```
 
-Actions의 `Deploy Pages and menu data`는 요청한 `release_id`가 새로 내려받은 Drive 묶음과 맞으면 배포하며, 더 최신 묶음으로 대체된 요청만 데이터 배포를 생략합니다. 내용이 같은 경우의 반복 요청은 수집기의 배포 상태가 억제합니다. 공개 Pages 캐시를 배포 생략의 근거로 사용하지 않으며 Actions의 정기 확인도 없습니다. main push·일반 수동 요청은 코드와 데이터를 함께 배포합니다. 수동 요청은 [실행 명령](deployment.md#github-pages에-화면-코드-게시하기)을 사용합니다. 다운로드·검증·빌드가 실패하면 기존 Pages 배포를 유지합니다. Drive 게시 완료와 Pages 반영 완료는 별도 단계이므로 Drive 묶음과 Pages `data/publication.json`의 릴리스 ID를 대조합니다.
+Actions의 `Deploy Pages and menu data`는 요청한 `release_id`가 새로 내려받은 Drive 묶음과 맞으면 배포하며, 더 최신 묶음으로 대체된 요청만 데이터 배포를 생략합니다. 내용이 같은 경우의 반복 요청은 수집기의 배포 상태가 억제합니다. 공개 Pages 캐시를 배포 생략의 근거로 사용하지 않습니다. main push·일반 수동 요청·달력 정기 갱신은 코드와 데이터를 함께 배포합니다. 수동 요청은 [실행 명령](deployment.md#github-pages에-화면-코드-게시하기)을 사용합니다. 다운로드·검증·빌드가 실패하면 기존 Pages 배포를 유지합니다. Drive 게시 완료와 Pages 반영 완료는 별도 단계이므로 Drive 묶음과 Pages `data/publication.json`의 릴리스 ID를 대조합니다.
 
 배포 실행은 `build`(검사·Drive 읽기·빌드·업로드)와 그 성공을 기다리는 `deploy`(Pages 게시)로 나뉩니다. `deploy`만 실패했다면 [실패 작업만 재실행하는 절차](deployment.md#github-pages에-화면-코드-게시하기)로 이미 올린 파일을 재사용합니다. 파일이 만료됐으면 새 실행을 시작합니다. 업로드 성공 직후 `No artifacts named "github-pages"`가 발생한 로그를 메뉴·번역 검증 실패로 해석하지 마세요.
 
@@ -272,10 +295,10 @@ Actions의 `Deploy Pages and menu data`는 요청한 `release_id`가 새로 내�
 | `python3 -m scripts.configure_drive` | `--base`, `--checkout`, `--data-dir`, `--remote`, `--folder-id`가 필요합니다. `--source-data`, `--model-revision`은 선택 옵션입니다. |
 | `python3 -m scripts.retention` | `--config PATH`로 정리 후보를 읽기 전용 JSON으로 출력합니다. `--apply`는 같은 큐 잠금에서 현재 원격·준비 참조를 확인하고 적용합니다. |
 | `python3 -m scripts.update_menu` | `--data-dir DIR`로 메뉴/번역 폴더를 선택합니다. `--validate-only`는 저장된 쌍만 검사합니다. 이를 빼면 수집·번역 후 그 로컬 쌍을 갱신하며 Drive 게시를 대신하지 않습니다. |
-| `python3 -m scripts.build_site` | `--drive-file-id ID`는 Drive 묶음을 내려받아 화면과 JSON을 빌드합니다. `--data-dir DIR`는 명시한 로컬 쌍을 포함하며 두 옵션은 상호 배타적입니다. |
+| `python3 -m scripts.build_site` | `--drive-file-id ID`는 Drive 묶음을 내려받아 화면과 JSON을 빌드합니다. `--data-dir DIR`는 명시한 로컬 쌍을 포함하며 두 옵션은 상호 배타적입니다. `--with-calendar`는 [공휴일과 멘자 휴무](#공휴일과-멘자-휴무)를 포함합니다. |
 | `python3 -m scripts.install_local_worker` | macOS LaunchAgent 설치기입니다. `--write-only`는 `Mensa Refresh` 래퍼와 plist를 쓰고 등록·중지는 생략합니다. |
 
-빌더의 `--source` 기본은 `site`, `--output`은 `.tmp/pages`, `--compiled`는 `dist/frontend`, `--glossary`는 `data/notice-translations.json`이며 코드 루트 기준입니다. 출력은 새 폴더여야 합니다. Python 빌더는 TypeScript를 컴파일하지 않으므로 먼저 `npm run compile`을 실행하거나 `npm run build -- --drive-file-id FILE_ID --output NEW_DIR`를 사용합니다.
+빌더의 `--source` 기본은 `site`, `--output`은 `.tmp/pages`, `--compiled`는 `dist/frontend`, `--glossary`는 `data/notice-translations.json`이며 코드 루트 기준입니다. 출력은 새 폴더여야 합니다. Python 빌더는 TypeScript를 컴파일하지 않으므로 먼저 `npm run compile`을 실행하거나 [빌드 준비](deployment.md#코드-배포-준비) 후 `npm run build -- --with-calendar --drive-file-id FILE_ID --output NEW_DIR`를 사용합니다.
 
 예제 검사는 `python3 -m scripts.update_menu --validate-only --data-dir tests/fixtures/menu-data`입니다. 이 명령은 최신 날짜 검사가 아닙니다. 수집기의 새 원본 게시 경로는 coverage의 마지막 날짜가 Berlin 기준 오늘보다 과거인지와 전체 공개 조건을 검사합니다. 기존 호출 호환을 위한 기본 `site/data` 경로는 남아 있지만 운영 JSON을 소스에서 추적하거나 Drive의 대체 입력으로 사용하지 않습니다.
 

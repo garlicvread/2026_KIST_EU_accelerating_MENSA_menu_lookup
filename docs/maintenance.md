@@ -14,7 +14,7 @@
 | Drive 게시본 | 안정된 파일 ID를 갖는 `current.json`에 메뉴·번역 묶음을 게시합니다. |
 | 공개 배포물 | Pages의 HTML/CSS/favicon·내용별 해시 경로의 JavaScript와 메뉴·번역을 함께 담은 `data/publication.json`입니다. |
 
-일상 식단 갱신에서 수집기는 코드 체크아웃을 읽기만 하며 데이터 커밋·PR을 만들지 않습니다. 원본 확인 시각이나 HTML 해시만 바뀌면 기존 공개본을 유지합니다. 메뉴·가격·번역 등 내용이 바뀌면 Drive에 게시하고 별도 배포 작업이 GitHub Actions에 릴리스 ID를 전달해 Pages를 갱신합니다. Actions의 정기 확인은 사용하지 않습니다. 운영 JSON은 배포물에만 넣고 `site/data`에 다시 추적하지 않습니다. 기존 Git 이력·보관 기간 안의 메뉴·가격·번역·큐·모델을 보존합니다.
+일상 식단 갱신에서 수집기는 코드 체크아웃을 읽기만 하며 데이터 커밋·PR을 만들지 않습니다. 원본 확인 시각이나 HTML 해시만 바뀌면 기존 공개본을 유지합니다. 메뉴·가격·번역 등 내용이 바뀌면 Drive에 게시하고 별도 배포 작업이 GitHub Actions에 릴리스 ID를 전달해 Pages를 갱신합니다. 식단 변경이 없어도 [공휴일과 멘자 휴무](operations.md#공휴일과-멘자-휴무)를 갱신하기 위해 Actions가 매일 한 번 Pages를 배포합니다. 운영 JSON은 배포물에만 넣고 `site/data`에 다시 추적하지 않습니다. 기존 Git 이력·보관 기간 안의 메뉴·가격·번역·큐·모델을 보존합니다.
 
 ## 수정 대상을 찾는 지도
 
@@ -108,7 +108,8 @@ DrivePublisher는 목적지 폴더·안정된 파일 ID·기존 내용·중복 �
 ```sh
 python3 -m scripts.update_menu --validate-only --data-dir tests/fixtures/menu-data
 npm run build -- --data-dir tests/fixtures/menu-data --output .tmp/build-example
-npm run build -- --drive-file-id FILE_ID --output .tmp/build-drive
+python3 -m pip install -r requirements-pages.txt
+npm run build -- --with-calendar --drive-file-id FILE_ID --output .tmp/build-drive
 ```
 
 빌드는 새 출력 폴더를 요구합니다. Drive·로컬 예제 모드 모두 검증한 메뉴·번역 묶음 `data/publication.json`을 화면 배포물에 포함합니다. 배포 확인과 구버전 호환을 위한 `data/current.json` 및 현재 릴리스의 두 파일도 유지하되 이전 릴리스를 배포물에 누적하지 않습니다. 비공개 상태·비공개 재사용 캐시·모델·로그는 포함하지 않습니다. 빌드의 묶음·해시 검증은 수집 최신성을 보장하지 않으므로 공개 자료 기준 시각·날짜 범위와 비공개 최근 원본 확인을 구별해 확인합니다. `site/`를 직접 서비스하지 않습니다. 화면 변경은 일간/주간·세 언어·가격·원문/상세·날짜 이동·초점·작은 화면을 확인합니다.

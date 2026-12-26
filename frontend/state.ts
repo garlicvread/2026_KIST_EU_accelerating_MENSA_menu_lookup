@@ -1,5 +1,5 @@
-import type { Language, MenuSnapshot, PriceGroup, RequestState, TranslationCache, ViewMode } from './contracts.js';
-import { chooseDefaultDate, groupWeeks } from './selectors.js';
+import type { Language, MenuDay, MenuSnapshot, PriceGroup, RequestState, TranslationCache, ViewMode } from './contracts.js';
+import { calendarDays, chooseDefaultDate, groupWeeks } from './selectors.js';
 
 export interface AppState {
   readonly language: Language;
@@ -8,6 +8,7 @@ export interface AppState {
   readonly menu: RequestState<MenuSnapshot>;
   readonly translations: RequestState<TranslationCache>;
   readonly selectedDate: string | null;
+  readonly days: readonly MenuDay[];
   readonly expandedIds: readonly string[];
 }
 export type AppEvent =
@@ -26,7 +27,7 @@ export type AppEvent =
 
 export function createInitialState(options: { language?: Language; group?: PriceGroup } = {}): AppState {
   return { language: options.language ?? 'en', group: options.group ?? 'student', view: 'day',
-    menu: { status: 'idle' }, translations: { status: 'idle' }, selectedDate: null, expandedIds: [] };
+    menu: { status: 'idle' }, translations: { status: 'idle' }, selectedDate: null, days: [], expandedIds: [] };
 }
 function mealIds(menu: MenuSnapshot): Set<string> {
   return new Set(menu.days.flatMap(day => day.meals.map(meal => meal.id)));
@@ -42,12 +43,12 @@ export function transition(state: AppState, event: AppEvent): AppState {
       return state.menu.status === 'loading' && state.translations.status === 'loading' ? state :
         { ...state, menu: { status: 'loading' }, translations: { status: 'loading' } };
     case 'menu-ready': {
-      const selectedDate = event.menu.days.some(day => day.date === state.selectedDate) ? state.selectedDate : chooseDefaultDate(event.menu.days, event.today);
+      const days = calendarDays(event.menu.days, event.today);
+      const selectedDate = days.some(day => day.date === state.selectedDate) ? state.selectedDate : chooseDefaultDate(days, event.today);
       const ids = mealIds(event.menu);
       const retained = state.expandedIds.filter(id => ids.has(id));
       const expandedIds = retained.length === state.expandedIds.length ? state.expandedIds : retained;
-      if (state.menu.status === 'ready' && state.menu.value === event.menu && selectedDate === state.selectedDate && expandedIds === state.expandedIds) return state;
-      return { ...state, menu: { status: 'ready', value: event.menu }, selectedDate, expandedIds };
+      return { ...state, menu: { status: 'ready', value: event.menu }, days, selectedDate, expandedIds };
     }
     case 'menu-failed':
       return state.menu.status === 'failed' && state.menu.error === event.error ? state : { ...state, menu: { status: 'failed', error: event.error } };
@@ -59,18 +60,22 @@ export function transition(state: AppState, event: AppEvent): AppState {
     case 'group': return state.group === event.group ? state : { ...state, group: event.group };
     case 'view': return state.view === event.view ? state : { ...state, view: event.view };
     case 'date':
-      if (state.menu.status !== 'ready' || !state.menu.value.days.some(day => day.date === event.date)) return state;
+      if (state.menu.status !== 'ready' || !state.days.some(day => day.date === event.date)) return state;
       return selectDate(state, event.date, 'day');
     case 'week': {
       if (state.menu.status !== 'ready') return state;
-      const weeks = groupWeeks(state.menu.value.days);
+      const weeks = groupWeeks(state.days);
       const index = weeks.findIndex(week => week.days.some(day => day.date === state.selectedDate));
       if (index === -1) return state;
       const date = weeks[index + event.offset]?.days[0]?.date;
       return date === undefined ? state : selectDate(state, date, state.view);
     }
-    case 'today':
-      return state.menu.status !== 'ready' ? state : selectDate(state, chooseDefaultDate(state.menu.value.days, event.today), 'day');
+    case 'today': {
+      if (state.menu.status !== 'ready') return state;
+      const days = calendarDays(state.menu.value.days, event.today);
+      const current = days.length === state.days.length && days.every((day, i) => day.date === state.days[i]?.date);
+      return selectDate(current ? state : { ...state, days }, chooseDefaultDate(days, event.today), 'day');
+    }
     case 'details': {
       if (state.menu.status !== 'ready' || !mealIds(state.menu.value).has(event.id)) return state;
       if (state.expandedIds.includes(event.id) === event.open) return state;

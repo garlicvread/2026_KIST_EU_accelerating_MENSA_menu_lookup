@@ -8,11 +8,13 @@
 
 운영 체크아웃과 분리된 개발 폴더에서 기존 변경을 확인하고 보존해 주세요. Python 3.12 이상과 Node.js 24로 다음 검사를 실행합니다. 의존성 잠금 파일이 바뀌었거나 새 환경일 때만 먼저 `npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org`를 실행합니다.
 
+공휴일과 공식 휴무를 포함하는 빌드는 Python 가상 환경에서 `python3 -m pip install -r requirements-pages.txt`로 준비합니다. 네트워크 없는 예제 검사에서는 `--with-calendar`를 생략합니다. 이때 휴무 공지를 확인할 수 없다는 안내가 표시됩니다.
+
 ```sh
 python3 -m unittest discover -s tests -v
 npm test
 python3 -m scripts.update_menu --validate-only --data-dir tests/fixtures/menu-data
-npm run build -- --drive-file-id FILE_ID --output .tmp/deploy-example
+npm run build -- --with-calendar --drive-file-id FILE_ID --output .tmp/deploy-example
 ```
 
 `FILE_ID`는 해당 설치의 공개 `current.json` 파일 ID로 바꿉니다. 출력 경로는 아직 없는 폴더여야 합니다. Drive 빌드는 실행기가 JSON을 내려받아 해시·게시 계약·검토 사전을 검사하고 정적 JSON을 결과물에 포함합니다. 네트워크 없이 화면을 확인하려면 별도 출력에 `--data-dir tests/fixtures/menu-data`를 사용합니다. 두 데이터 옵션은 동시에 지정할 수 없습니다. 두 모드 모두 공개 JSON과 화면을 빌드하며 비공개 재사용 캐시·큐·모델·로그는 포함하지 않습니다.
@@ -23,13 +25,13 @@ npm run build -- --drive-file-id FILE_ID --output .tmp/deploy-example
 
 저장소의 Actions 변수 `MENSA_DRIVE_FILE_ID`에 공개 `current.json`의 파일 ID를 넣습니다. 저장소 Settings → Secrets and variables → Actions → Variables에서 관리합니다. 값은 공개 데이터의 식별자이며 OAuth token이나 client secret을 넣는 자리가 아닙니다. 설치를 처음 연결하거나 파일 ID를 바꿀 때만 설정합니다. 매일 식단을 올릴 때 이 변수나 저장소를 변경하지 않습니다.
 
-[`ci.yml`](../.github/workflows/ci.yml)은 코드 PR·main push·수동 요청에서 Python/브라우저 검사, 고정 예제 검증과 예제 화면 빌드를 실행합니다. [`update-and-deploy.yml`](../.github/workflows/update-and-deploy.yml)은 main push와 `workflow_dispatch`에서 Drive 데이터를 포함해 빌드하며 정기 확인용 cron은 사용하지 않습니다. 수집기가 `release_id`를 지정한 데이터 요청은 main 코드를 컴파일하고 데이터를 검사합니다. 요청 ID와 새로 내려받은 Drive 묶음이 같으면 배포하며, 다르면 오래된 요청으로 다른 게시본을 배포하지 않습니다. 공개 Pages 응답은 캐시될 수 있으므로 배포 생략의 근거로 사용하지 않습니다. 내용이 같을 때 반복 요청을 억제하는 역할은 수집기의 배포 상태가 맡습니다. 코드 변경과 ID 없는 일반 수동 요청에는 전체 회귀 검사를 실행합니다. 일반 수동 요청은 다음과 같습니다.
+[`ci.yml`](../.github/workflows/ci.yml)은 코드 PR·main push·수동 요청에서 Python/브라우저 검사, 고정 예제 검증과 예제 화면 빌드를 실행합니다. [`update-and-deploy.yml`](../.github/workflows/update-and-deploy.yml)은 main push와 `workflow_dispatch`, 매일 UTC 04시 17분에 실행하여 Drive 데이터와 [휴무 달력](operations.md#공휴일과-멘자-휴무)을 함께 빌드합니다. 수집기가 `release_id`를 지정한 데이터 요청은 main 코드를 컴파일하고 데이터를 검사합니다. 요청 ID와 새로 내려받은 Drive 묶음이 같으면 배포하며, 다르면 오래된 요청으로 다른 게시본을 배포하지 않습니다. 공개 Pages 응답은 캐시될 수 있으므로 배포 생략의 근거로 사용하지 않습니다. 내용이 같을 때 반복 요청을 억제하는 역할은 수집기의 배포 상태가 맡습니다. 코드 변경과 달력 정기 갱신, ID 없는 일반 수동 요청에는 전체 회귀 검사를 실행합니다. 일반 수동 요청은 다음과 같습니다.
 
 ```sh
 gh workflow run update-and-deploy.yml --ref main --repo garlicvread/2026_KIST_EU_accelerating_MENSA_menu_lookup
 ```
 
-`build` 작업은 Python 3.12·Node.js 24·잠금 파일의 컴파일러를 사용하고 검사 후 `MENSA_DRIVE_FILE_ID`로 빌드합니다. 유효한 데이터 요청과 코드 변경·일반 수동 요청은 `.tmp/pages`를 `github-pages` 배포 파일로 업로드합니다. `deploy` 작업은 `build`가 성공한 뒤에만 이 파일을 기존 GitHub Pages 주소에 배포합니다. 더 최신 Drive 묶음으로 대체된 데이터 요청에서는 업로드와 `deploy`를 생략합니다. `mensa-pages` 그룹은 진행 중인 배포를 취소하지 않습니다.
+`build` 작업은 Python 3.12·Node.js 24·잠금 파일의 컴파일러를 사용하고 검사 후 `MENSA_DRIVE_FILE_ID`로 빌드합니다. 유효한 데이터 요청과 코드 변경·일반 수동 요청·달력 정기 갱신은 `.tmp/pages`를 `github-pages` 배포 파일로 업로드합니다. `deploy` 작업은 `build`가 성공한 뒤에만 이 파일을 기존 GitHub Pages 주소에 배포합니다. 더 최신 Drive 묶음으로 대체된 데이터 요청에서는 업로드와 `deploy`를 생략합니다. `mensa-pages` 그룹은 진행 중인 배포를 취소하지 않습니다.
 
 업로드와 배포를 같은 작업에서 연달아 실행하면 업로드 완료 직후에도 GitHub의 파일 조회가 빈 목록을 반환할 수 있습니다([배포 도구의 오류 보고](https://github.com/actions/deploy-pages/issues/451)). 두 작업을 분리하여 업로드 작업 종료 후 배포를 시작합니다. 고정 시간 대기를 추가하지 않으며 GitHub 내부 오류가 모두 사라진다고 보장하지는 않습니다.
 
@@ -43,7 +45,7 @@ Pages에는 배포 확인과 구버전 호환을 위한 `data/current.json` 및 
 
 수집기 실행 계정의 `gh` 인증과 저장소 Actions 실행 권한을 준비하고 `worker.toml`에 `[deployment]`의 `repository`, `workflow`를 설정합니다. 값은 [운영 설정 예시](operations.md#drive-연결과-후임자-인계)를 사용합니다. API 키나 새 유료 서비스를 추가하지 않습니다. 이 설정을 생략한 기존 설치는 Drive 게시를 계속하지만 자동 Pages 요청은 하지 않습니다.
 
-전환 시 release 입력을 받는 workflow를 main에 먼저 반영하고, 같은 `worker.lock` 아래 검증된 수집기 코드와 배포 설정을 적용한 뒤 자동 실행을 재개합니다. 정기 배포를 제거한 후 자동 요청 연결을 빠뜨리지 않도록 첫 Drive 게시본에 대한 요청과 Pages ID 일치를 확인합니다. 수집기는 매 실행의 Drive 현재본도 대조하므로 업로드 성공 직후 종료되거나 새 번역만 게시된 경우에도 배포를 이어갑니다. GitHub 장애는 별도 배포 상태에 남고 다음 원본 확인을 막지 않습니다.
+전환 시 release 입력을 받는 workflow를 main에 먼저 반영하고, 같은 `worker.lock` 아래 검증된 수집기 코드와 배포 설정을 적용한 뒤 자동 실행을 재개합니다. 수집기와 배포 작업의 연결을 확인하려면 첫 Drive 게시본에 대한 요청과 Pages ID 일치를 확인합니다. 수집기는 매 실행의 Drive 현재본도 대조하므로 업로드 성공 직후 종료되거나 새 번역만 게시된 경우에도 배포를 이어갑니다. GitHub 장애는 별도 배포 상태에 남고 다음 원본 확인을 막지 않습니다.
 
 요청 이후 Drive 내용이 바뀌면 workflow는 `Superseded data request` 단계를 성공으로 기록하고 해당 요청의 업로드·배포를 생략합니다. 수집기는 실행 성공 여부와 이 단계의 결과를 함께 확인하여 `superseded`를 배포 완료로 기록하지 않고 최신 게시본을 다시 판단합니다. 따라서 정상적인 연속 갱신이 실패 알림을 만들지 않습니다. 실제 실패 실행은 다음 재시도에서 현재 `main` 코드로 새 요청하며, 최초 실행의 코드에 고정된 재실행을 반복하지 않습니다.
 

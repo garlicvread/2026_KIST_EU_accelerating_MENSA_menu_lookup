@@ -34,10 +34,32 @@ export function chooseDefaultDate(days: readonly Pick<MenuDay, 'date'>[], today:
   return dates.find(date => date >= today) ?? dates.at(-1) ?? null;
 }
 
-function mondayOf(date: string): string {
+export function mondayOf(date: string): string {
   const value = new Date(`${date}T12:00:00Z`);
   value.setUTCDate(value.getUTCDate() - (value.getUTCDay() + 6) % 7);
   return value.toISOString().slice(0, 10);
+}
+
+function plusDays(date: string, offset: number): string {
+  const value = new Date(`${date}T12:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + offset);
+  return value.toISOString().slice(0, 10);
+}
+
+/** The display calendar never adds placeholder meals to the published snapshot. */
+export function calendarDays(days: readonly MenuDay[], today: string): readonly MenuDay[] {
+  const published = new Map(days.map(day => [day.date, day]));
+  const monday = mondayOf(today);
+  const weeks = new Set([monday, plusDays(monday, 7)]);
+  if (today > plusDays(monday, 4)) weeks.add(plusDays(monday, 14));
+  for (const day of days) {
+    const week = mondayOf(day.date);
+    if (day.date <= plusDays(week, 4)) weeks.add(week);
+  }
+  return [...weeks].sort().flatMap(week => Array.from({ length: 5 }, (_, offset) => {
+    const date = plusDays(week, offset);
+    return published.get(date) ?? { date, meals: [] };
+  }));
 }
 
 export function groupWeeks(days: readonly MenuDay[]): readonly MenuWeek[] {
@@ -51,7 +73,7 @@ export function groupWeeks(days: readonly MenuDay[]): readonly MenuWeek[] {
   return [...weeks.values()];
 }
 
-export function selectedWeek(menu: MenuSnapshot, date: string | null): MenuWeek | null {
+export function selectedWeek(menu: Pick<MenuSnapshot, 'days'>, date: string | null): MenuWeek | null {
   return groupWeeks(menu.days).find(week => week.days.some(day => day.date === date)) ?? null;
 }
 
