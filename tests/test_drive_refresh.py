@@ -10,15 +10,70 @@ from unittest.mock import Mock
 
 from mensa.config import PublicationSettings
 from mensa.jobs import JobRunner
-from mensa.queue import load_state, save_state, reconcile
+from mensa.queue import failed, load_state, save_state, reconcile
 from mensa.releases import DirectoryPublisher, _json_bytes, _release_id
 from mensa.schedule import due_period
+from scripts.menu_source import parse_menu
 import test_directory_refresh as directory_fixture
+from test_menu_source import NO_MENU
 
 NOW = directory_fixture.NOW
 
 
 class DriveRefreshTests(unittest.TestCase):
+    def test_no_menu_ends_due_source_retry_without_changing_data_then_resumes(self):
+        with directory_fixture.DirectoryRefreshTests().fixture() as f:
+            self.setup_drive(f)
+            deferred = JobRunner(f.state, resources=lambda: (False, 'busy'), work=f.job)
+            self.assertEqual(deferred.run(f.now)['status'], 'completed')
+            before = copy.deepcopy(f.remote_pair)
+            checked = (f.state/'source-check.json').read_bytes()
+            f.now += timedelta(minutes=15)
+            state = reconcile(load_state(f.queue), f.now)
+            save_state(f.queue, failed(state, 'Missing day tab/panel coverage', f.now))
+            f.job._source = lambda: parse_menu(NO_MENU.replace('2 Wochen', '2&nbsp;Wochen'))
+            self.assertEqual(deferred.run(f.now)['status'], 'waiting')
+            f.now += timedelta(minutes=15)
+            result = f.run()
+            self.assertEqual(result['status'], 'no_data')
+            self.assertEqual(json.loads((f.state/'last-result.json').read_text())['status'], 'no_data')
+            self.assertEqual(load_state(f.queue), {'schema_version': 1, 'pending': None,
+                                                   'completed_period': due_period(f.now)})
+            self.assertEqual((f.state/'source-check.json').read_bytes(), checked)
+            self.assertEqual(f.remote_pair, before)
+            self.assertEqual((len(f.uploads), f.translation_calls), (1, 0))
+            self.assertNotIn('deployment', result)
+            self.assertNotIn('translations', result)
+            f.job._source = f.source
+            f.menu = f.menu_for(('Next soup',))
+            f.now += timedelta(minutes=15)
+            self.assertEqual(f.run()['status'], 'completed')
+            self.assertEqual(f.remote_pair[0], f.menu)
+            self.assertEqual(f.translation_calls, 1)
+
+    def test_no_menu_during_expired_upload_recovery_keeps_prepared_job(self):
+        with directory_fixture.DirectoryRefreshTests().fixture() as f:
+            self.setup_drive(f)
+            f.fail_upload = True
+            self.assertEqual(f.run()['status'], 'failed')
+            period = load_state(f.queue)['pending']['period']
+            prepared = (f.state/'drive-publication.json').read_bytes()
+            f.now += timedelta(days=1)
+            f.fail_upload = False
+            f.job._source = lambda: parse_menu(NO_MENU)
+            self.assertEqual(f.run()['status'], 'no_data')
+            pending = load_state(f.queue)['pending']
+            self.assertEqual((pending['period'], pending['attempts']), (period, 1))
+            self.assertEqual((f.state/'drive-publication.json').read_bytes(), prepared)
+            self.assertEqual(f.run()['status'], 'waiting')
+            self.assertEqual((len(f.uploads), f.translation_calls), (1, 0))
+            f.job._source = f.source
+            f.menu = f.menu_for(day='22.09.2026')
+            f.now += timedelta(minutes=15)
+            self.assertEqual(f.run()['status'], 'completed')
+            self.assertIsNone(load_state(f.queue)['pending'])
+            self.assertEqual(f.remote_pair[0]['coverage']['end'], '2026-09-22')
+
     def test_same_source_content_preserves_remote_pair_and_staged_releases(self):
         with directory_fixture.DirectoryRefreshTests().fixture() as f:
             f.menu = f.menu_for(day='22.09.2026')

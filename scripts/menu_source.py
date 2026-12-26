@@ -15,6 +15,8 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from mensa.errors import NoMenuData
+
 # 수집 스크립트가 사용하는 계약 함수와 기존 scripts.menu_source 호출자의 가져오기
 # 경로를 함께 제공합니다. 스키마·가격·식별자 규칙은 mensa.menu_contract에서 관리합니다.
 from mensa.menu_contract import (
@@ -35,6 +37,7 @@ TRACKED_CLASSES = frozenset(("meal", "open-feedback", "counter", "component-item
                              "component-name", "component-notices", "meal-notices", "notices"))
 PRICE_MARKER = re.compile(r"\bPreise\s*:", re.IGNORECASE)
 GROUP_MARKER = re.compile(r"\b[SMG]\s*:")
+NO_MENU_NOTICE = "Für die nächsten 2 Wochen liegen keine Daten vor."
 
 
 def fetch_html(url=SOURCE_URL):
@@ -211,12 +214,37 @@ def _notices(node):
     return [_text(value) for value in values if _text(value)]
 
 
+def _has_no_menu_notice(nodes):
+    """식단 위젯에서 알레르기 안내 바로 다음의 온전한 메뉴 부재 문단만 인정합니다."""
+    notices = [node for node in nodes if node.tag == "p" and _text(node.text()) == NO_MENU_NOTICE]
+    if len(notices) != 1:
+        return False
+    notice = notices[0]
+    if not notice.closed or not notice.parent.closed:
+        return False
+    # ARIA 참조는 여러 ID를 담을 수 있습니다. 일반적인 탭 역할은 식단 위젯 안에서만 확인합니다.
+    if any(ref.startswith(("day-", "tab-day-")) for node in nodes
+           for attr in ("aria-controls", "aria-labelledby") for ref in node.attrs.get(attr, "").split()):
+        return False
+    if any(node.classes & {"uk-tab", "uk-switcher"}
+           or node.attrs.get("aria-label", "").strip() == "Speiseplan-Tage" for node in nodes):
+        return False
+    if any(role in {"tab", "tablist", "tabpanel"} for node in notice.parent.all()
+           for role in node.attrs.get("role", "").lower().split()):
+        return False
+    siblings = [node for node in notice.parent.children if isinstance(node, _Node)]
+    index = siblings.index(notice)
+    return (index > 0 and siblings[index - 1].closed
+            and siblings[index - 1].attrs.get("id") == "allergene-description")
+
+
 def parse_menu(html, fetched_at=None):
     """HTML 문자열에서 검증된 메뉴 사전을 반환하고 잘못된 원본은 ValueError로 거부합니다.
 
     fetched_at으로 수집 시간을 전달할 수 있으며, 값이 없으면 현재 UTC 시간을 기록합니다.
     반환값에는 원본 문자열의 SHA256과 추출 날짜 범위가 포함됩니다. Information 항목은
     구조 검사에 포함하지만 식사 목록에서 제외합니다. 파일이나 네트워크에 접근하지 않으며,
+    날짜가 없는 원본의 명시적인 식단 부재 안내는 NoMenuData로 알립니다.
     빈 날짜·판매대는 빈 식단으로 반환하며, 이전 날짜 연결 검사는 호출자가
     validate_menu에 previous를 전달하여 수행합니다.
     """
@@ -238,6 +266,8 @@ def _parse_menu(html, fetched_at):
     relevant = [node for node in nodes if node.classes & TRACKED_CLASSES
                 or node.attrs.get("id", "").startswith(("day-", "tab-day-"))]
     _require(all(node.closed for node in relevant), "Truncated or malformed menu structure")
+    if not relevant and not any(inventory.counts.values()) and _has_no_menu_notice(nodes):
+        raise NoMenuData(NO_MENU_NOTICE)
 
     # 탭의 날짜와 패널의 상호 참조가 일대일이어야 메뉴를 그 날짜에 귀속할 수 있습니다.
     # 같은 수의 탭·패널만으로는 빠진 날짜나 서로 바뀐 연결을 배제할 수 없습니다.
